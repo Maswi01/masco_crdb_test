@@ -103,11 +103,11 @@ func (h *SystemHandler) Status(w http.ResponseWriter, r *http.Request) {
 }
 
 // ServiceStatus returns the output of the backend service status command.
-// By default, it calls `systemctl status crdb-backend.service` on systems
+// By default, it calls `systemctl status crdb-backend-test.service` on systems
 // where systemd is available. On other systems, it will return an error
 // indicating that the command failed.
 func (h *SystemHandler) ServiceStatus(w http.ResponseWriter, r *http.Request) {
-	out, err := runCommand("systemctl", "status", "crdb-backend.service")
+	out, err := runCommand("systemctl", "status", "crdb-backend-test.service")
 	resp := CommandStatusResponse{Output: out}
 	if err != nil {
 		resp.OK = false
@@ -907,14 +907,14 @@ func updateIPsecSecrets(req IPsecTunnelUpdateRequest) error {
 
 // RestartBackend schedules a restart of the backend service using systemd-run.
 // This lets the HTTP handler return a response before systemd actually
-// restarts crdb-backend.service, avoiding Bad Gateway errors in frontends
+// restarts crdb-backend-test.service, avoiding Bad Gateway errors in frontends
 // such as nginx that proxy this request.
 func (h *SystemHandler) RestartBackend(w http.ResponseWriter, r *http.Request) {
 	out, err := runCommand(
 		"systemd-run",
 		"--on-active=5",
-		"--unit=crdb-backend-restart",
-		"systemctl", "restart", "crdb-backend.service",
+		"--unit=crdb-backend-test-restart",
+		"systemctl", "restart", "crdb-backend-test.service",
 	)
 
 	resp := CommandStatusResponse{

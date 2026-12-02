@@ -5,7 +5,7 @@ After=network.target
 [Service]
 User=root
 WorkingDirectory=/root/workspace/crdb/backend-crdb
-ExecStart=/usr/local/bin/crdb-backend
+ExecStart=/usr/local/bin/crdb-backend-test
 EnvironmentFile=/root/workspace/crdb/backend-crdb/.env.production
 Environment=GIN_MODE=release
 Environment=FRONTEND_DIST_DIR=/root/workspace/crdb/frontend/dist

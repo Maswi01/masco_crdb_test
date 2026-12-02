@@ -393,7 +393,7 @@ export function SystemPanel() {
           Backend Service Status
         </h2>
         <p className="text-xs text-gray-600 dark:text-gray-400">
-          Raw output from <code className="font-mono">systemctl status crdb-backend.service</code>.
+          Raw output from <code className="font-mono">systemctl status crdb-backend-test.service</code>.
         </p>
         <div className="flex gap-2 mt-1">
           <button

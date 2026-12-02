@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@config "../tailwind.config.cjs";
+
+body {
+  background-color: #F9FAFB;
+}
+
+/* Prevent layout shift when scrollbar appears/disappears */
+.scrollbar-stable {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* Print styles for Office Reports: hide everything except the reports panel */
+@media print {
+  body {
+    background-color: #ffffff;
+  }
+
+  .app-shell,
+  #root {
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Hide everything by default */
+  body * {
+    visibility: hidden;
+  }
+
+  /* Only show the reports container and its children */
+  .print-office-reports,
+  .print-office-reports * {
+    visibility: visible;
+  }
+
+  /* Ensure the reports container uses full page width when printing */
+  .print-office-reports {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 0.5in;
+    width: auto;
+  }
+}

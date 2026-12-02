@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>CRDB Callback Mini System</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; padding: 16px; background: #f3f4f6; }
+    h1 { margin-top: 0; }
+    .card { background: #fff; border-radius: 8px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #e5e7eb; font-size: 13px; text-align: left; }
+    th { background: #f9fafb; font-weight: 600; }
+    label { display: block; font-size: 12px; margin-bottom: 4px; color: #4b5563; }
+    input, select, textarea { width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 13px; border-radius: 4px; border: 1px solid #d1d5db; }
+    button { padding: 6px 12px; border-radius: 4px; border: none; font-size: 13px; cursor: pointer; }
+    button.primary { background: #4f46e5; color: #fff; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .col { flex: 1 1 160px; }
+    pre { background: #111827; color: #e5e7eb; padding: 8px; font-size: 12px; border-radius: 4px; max-height: 240px; overflow: auto; }
+    .status-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; }
+    .status-success { background: #d1fae5; color: #065f46; }
+    .status-failed { background: #fee2e2; color: #991b1b; }
+    .login-shell { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+    .login-inner { width: 100%; max-width: 480px; }
+  </style>
+</head>
+<body>
+  <div id="login_view" class="login-shell">
+    <div class="login-inner">
+      <h1>CRDB Mini System (Simulator)</h1>
+      <p style="font-size:13px;color:#4b5563;max-width:640px;">
+        Sign in to access the CRDB callback simulator dashboard.
+      </p>
+
+      <div class="card" style="margin-top:16px;">
+        <h2 style="margin-top:0;font-size:18px;">Sign in to Simulator</h2>
+        <p style="font-size:12px;color:#4b5563;">Use the same email and password as the main system to access simulator actions.</p>
+        <div class="row" style="margin-top:8px;">
+          <div class="col">
+            <label for="login_email">Email</label>
+            <input id="login_email" type="email" placeholder="you@example.com" />
+          </div>
+          <div class="col">
+            <label for="login_password">Password</label>
+            <input id="login_password" type="password" />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
+          <p id="login_status" style="font-size:12px;color:#6b7280;margin:0;">Not logged in.</p>
+          <button class="primary" onclick="login()">Login</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="simulator_content" style="display:none;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <h1 style="margin:0;font-size:20px;">CRDB Mini System (Simulator)</h1>
+      <button class="secondary" onclick="logout()">Logout</button>
+    </div>
+    <p style="font-size:13px;color:#4b5563;max-width:640px;margin:0 0 16px 0;">
+      This tool simulates CRDB's mandate endpoint and lets you send <code>REQUEST_STATUS</code>
+      and <code>PAYMENT_STATUS</code> callbacks into your backend. Point your backend's
+      <code>SIMBANKING_EP</code> to <code>https://callback.chogocredit.co.tz/sim/mandate</code>
+      to route Create Mandate calls through this system.
+    </p>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h2 style="margin:0;font-size:16px;">Mandates by Status</h2>
+        <button class="secondary" onclick="loadMandates()">Refresh</button>
+      </div>
+
+      <h3 style="font-size:14px;margin:8px 0 4px;">Waiting Approval</h3>
+      <table style="margin-bottom:8px;">
+        <thead>
+          <tr>
+            <th>Request ID</th>
+            <th>Reference</th>
+            <th>Phone</th>
+            <th>Account</th>
+            <th>Total Amount</th>
+            <th>Received At</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="mandates-waiting">
+          <tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">None in Waiting Approval.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="font-size:14px;margin:12px 0 4px;">Active (for Payment Status)</h3>
+      <table style="margin-bottom:8px;">
+        <thead>
+          <tr>
+            <th>Request ID</th>
+            <th>Reference</th>
+            <th>Phone</th>
+            <th>Account</th>
+            <th>Total Amount</th>
+            <th>Received At</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="mandates-active">
+          <tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">No Active mandates yet. Approve one above.</td></tr>
+        </tbody>
+      </table>
+
+      <h3 style="font-size:14px;margin:12px 0 4px;">Closed (Cancelled / Rejected / Fully Paid)</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Request ID</th>
+            <th>Reference</th>
+            <th>Status</th>
+            <th>Received At</th>
+          </tr>
+        </thead>
+        <tbody id="mandates-closed">
+          <tr><td colspan="4" style="text-align:center;font-size:12px;color:#6b7280;">None yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;font-size:16px;">Last Callback Response</h2>
+      <p style="font-size:12px;color:#4b5563;">Click buttons in the table above (Approve, Reject, Cancel, Payment) to send callbacks. The raw backend response will appear here.</p>
+      <div style="margin-top:8px;">
+        <label>Last Response</label>
+        <pre id="cb_response">(none)</pre>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Holds latest mandates so action buttons can build proper callbacks.
+    let currentMandates = [];
+    let authToken = null;
+
+    function setAuthToken(token, email) {
+      authToken = token;
+      if (token) {
+        try { localStorage.setItem('cbtester_token', token); } catch (e) {}
+      }
+      const statusEl = document.getElementById('login_status');
+      if (token) {
+        statusEl.textContent = 'Logged in as ' + (email || '');
+        statusEl.style.color = '#065f46';
+      } else {
+        statusEl.textContent = 'Not logged in.';
+        statusEl.style.color = '#6b7280';
+      }
+      const contentEl = document.getElementById('simulator_content');
+      if (contentEl) {
+        contentEl.style.display = token ? '' : 'none';
+      }
+      const loginView = document.getElementById('login_view');
+      if (loginView) {
+        loginView.style.display = token ? 'none' : '';
+      }
+    }
+
+    async function login() {
+      const email = document.getElementById('login_email').value.trim();
+      const password = document.getElementById('login_password').value;
+      const statusEl = document.getElementById('login_status');
+      if (!email || !password) {
+        statusEl.textContent = 'Email and password are required.';
+        statusEl.style.color = '#b91c1c';
+        return;
+      }
+      statusEl.textContent = 'Logging in...';
+      statusEl.style.color = '#6b7280';
+      try {
+        const res = await fetch('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        if (!res.ok) {
+          statusEl.textContent = 'Login failed: ' + (res.status === 401 ? 'Invalid credentials' : 'Error ' + res.status);
+          statusEl.style.color = '#b91c1c';
+          setAuthToken(null, '');
+          return;
+        }
+        const body = await res.json();
+        setAuthToken(body.token, body.email || email);
+        document.getElementById('login_password').value = '';
+        await loadMandates();
+      } catch (e) {
+        statusEl.textContent = 'Login error: ' + e;
+        statusEl.style.color = '#b91c1c';
+      }
+    }
+
+    function logout() {
+      authToken = null;
+      try { localStorage.removeItem('cbtester_token'); } catch (e) {}
+      setAuthToken(null, '');
+      const out = document.getElementById('cb_response');
+      if (out) {
+        out.textContent = '(none)';
+      }
+    }
+
+    function ensureLoggedIn() {
+      if (!authToken) {
+        alert('Please login first.');
+        return false;
+      }
+      return true;
+    }
+
+    async function loadMandates() {
+      const waitingBody = document.getElementById('mandates-waiting');
+      const activeBody = document.getElementById('mandates-active');
+      const closedBody = document.getElementById('mandates-closed');
+
+      waitingBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">Loading...</td></tr>';
+      activeBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">Loading...</td></tr>';
+      closedBody.innerHTML = '<tr><td colspan="4" style="text-align:center;font-size:12px;color:#6b7280;">Loading...</td></tr>';
+      if (!ensureLoggedIn()) {
+        waitingBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">Login required.</td></tr>';
+        activeBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">Login required.</td></tr>';
+        closedBody.innerHTML = '<tr><td colspan="4" style="text-align:center;font-size:12px;color:#6b7280;">Login required.</td></tr>';
+        return;
+      }
+      try {
+        const res = await fetch('/sim/state', {
+          headers: authToken ? { 'Authorization': 'Bearer ' + authToken } : {},
+        });
+        const data = await res.json();
+        const mandates = data.mandates || [];
+        currentMandates = mandates;
+        if (mandates.length === 0) {
+          waitingBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">No data yet. Create a mandate from the main app.</td></tr>';
+          activeBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">No data yet. Create a mandate from the main app.</td></tr>';
+          closedBody.innerHTML = '<tr><td colspan="4" style="text-align:center;font-size:12px;color:#6b7280;">None yet.</td></tr>';
+          return;
+        }
+        waitingBody.innerHTML = '';
+        activeBody.innerHTML = '';
+        closedBody.innerHTML = '';
+
+        let waitingCount = 0;
+        let activeCount = 0;
+        let closedCount = 0;
+
+        mandates.forEach(m => {
+          const status = m.status || 'Waiting Approval';
+          const receivedText = new Date(m.receivedAt).toLocaleString();
+
+          if (status === 'Waiting Approval') {
+            waitingCount++;
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td>${m.requestId}</td>
+              <td>${m.reference}</td>
+              <td>${m.payload.PhoneNumber}</td>
+              <td>${m.payload.DebitAccount}</td>
+              <td>${m.payload.TotalAmount}</td>
+              <td>${receivedText}</td>
+              <td>
+                <button class="primary" onclick="sendRequestStatus('${m.requestId}', 'APPROVED')">Approve</button>
+                <button class="secondary" onclick="sendRequestStatus('${m.requestId}', 'REJECTED')">Reject</button>
+              </td>
+            `;
+            waitingBody.appendChild(tr);
+          } else if (status === 'Active') {
+            activeCount++;
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td>${m.requestId}</td>
+              <td>${m.reference}</td>
+              <td>${m.payload.PhoneNumber}</td>
+              <td>${m.payload.DebitAccount}</td>
+              <td>${m.payload.TotalAmount}</td>
+              <td>${receivedText}</td>
+              <td>
+                <button class="primary" style="margin-top:0;" onclick="sendPaymentStatus('${m.requestId}', 'SUCCESS')">Pay Success</button>
+                <button class="secondary" style="margin-top:4px;" onclick="sendPaymentStatus('${m.requestId}', 'failed')">Pay Failed</button>
+                <button class="secondary" style="margin-top:4px;" onclick="sendPaymentStatus('${m.requestId}', 'insufficient_amount')">Insufficient</button>
+                <button class="secondary" style="margin-top:4px;" onclick="sendRequestStatus('${m.requestId}', 'CANCELLED')">Approve liquidation</button>
+                <button class="secondary" style="margin-top:4px;" onclick="sendRequestStatus('${m.requestId}', 'REJECTED')">Reject liquidation</button>
+              </td>
+            `;
+            activeBody.appendChild(tr);
+          } else {
+            closedCount++;
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+              <td>${m.requestId}</td>
+              <td>${m.reference}</td>
+              <td>${status}</td>
+              <td>${receivedText}</td>
+            `;
+            closedBody.appendChild(tr);
+          }
+        });
+
+        if (waitingCount === 0) {
+          waitingBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">None in Waiting Approval.</td></tr>';
+        }
+        if (activeCount === 0) {
+          activeBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#6b7280;">No Active mandates yet. Approve one above.</td></tr>';
+        }
+        if (closedCount === 0) {
+          closedBody.innerHTML = '<tr><td colspan="4" style="text-align:center;font-size:12px;color:#6b7280;">None yet.</td></tr>';
+        }
+      } catch (e) {
+        waitingBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#b91c1c;">Failed to load: ' + e + '</td></tr>';
+        activeBody.innerHTML = '<tr><td colspan="7" style="text-align:center;font-size:12px;color:#b91c1c;">Failed to load: ' + e + '</td></tr>';
+        closedBody.innerHTML = '<tr><td colspan="4" style="text-align:center;font-size:12px;color:#b91c1c;">Failed to load: ' + e + '</td></tr>';
+      }
+    }
+    function findMandate(requestId) {
+      return currentMandates.find(m => m.requestId === requestId);
+    }
+
+    async function postCallback(payload) {
+      if (!ensureLoggedIn()) {
+        return;
+      }
+      const out = document.getElementById('cb_response');
+      out.textContent = 'Sending...';
+      try {
+        const res = await fetch('/sim/callback', {
+          method: 'POST',
+          headers: Object.assign(
+            { 'Content-Type': 'application/json' },
+            authToken ? { 'Authorization': 'Bearer ' + authToken } : {}
+          ),
+          body: JSON.stringify(payload),
+        });
+        const text = await res.text();
+
+        let display = `HTTP ${res.status} - ${res.statusText}\n` + text;
+        try {
+          const parsed = JSON.parse(text);
+          if (parsed && typeof parsed.message === 'string') {
+            display += `\nmessage: ${parsed.message}`;
+          }
+          // If backend explicitly says ok=false, surface it loudly so
+          // you can see why a liquidation/cancellation was ignored.
+          if (parsed && parsed.ok === false && parsed.message) {
+            alert(parsed.message);
+          }
+        } catch (e) {
+          // Not JSON, ignore parse errors.
+        }
+
+        out.textContent = display;
+
+        // Reload mandates so the UI immediately reflects any status
+        // changes (e.g. moving to Fully Paid or Cancelled).
+        await loadMandates();
+      } catch (e) {
+        out.textContent = 'Error: ' + e;
+      }
+    }
+
+    async function sendRequestStatus(requestId, status) {
+      const m = findMandate(requestId);
+      if (!m) {
+        alert('Mandate not found for Request ID ' + requestId);
+        return;
+      }
+
+      const data = {
+        reference: m.reference,
+        status: status,
+      };
+
+      const payload = {
+        callbackType: 'REQUEST_STATUS',
+        requestId: requestId,
+        status: status,
+        data: data,
+      };
+
+      await postCallback(payload);
+    }
+
+    async function sendPaymentStatus(requestId, status) {
+      const m = findMandate(requestId);
+      if (!m) {
+        alert('Mandate not found for Request ID ' + requestId);
+        return;
+      }
+
+      const today = new Date().toISOString().slice(0, 10);
+      let data;
+
+      if (status === 'SUCCESS') {
+        const defaultAmount = parseFloat(m.payload.TotalAmount || '0') || 0;
+        const input = prompt('Payment amount for SUCCESS callback:', defaultAmount > 0 ? defaultAmount : '1000');
+        const amount = parseFloat(input || '0') || 0;
+
+        const defaultCollectionDate = today;
+        const collectionDate = prompt('Collection date (YYYY-MM-DD):', defaultCollectionDate) || defaultCollectionDate;
+
+        const defaultDateTime = new Date().toISOString();
+        const transactionDateTime = prompt('Transaction date/time (ISO, optional):', defaultDateTime) || defaultDateTime;
+
+        data = {
+          reference: m.reference,
+          phoneNumber: m.payload.PhoneNumber,
+          accountNumber: m.payload.DebitAccount,
+          amount: amount,
+          transferResponse: 'OK',
+          transactionReference: 'SIM-UI-' + Date.now(),
+          collectionDate: collectionDate,
+          transactionDateTime: transactionDateTime,
+        };
+      } else {
+        data = {
+          reference: m.reference,
+          transferResponse: status === 'failed' ? 'FAILED' : 'INSUFFICIENT',
+          collectionDate: today,
+          remarks: 'UI simulated ' + status,
+        };
+      }
+
+      const payload = {
+        callbackType: 'PAYMENT_STATUS',
+        requestId: requestId,
+        status: status,
+        data: data,
+      };
+
+      await postCallback(payload);
+    }
+
+    // Initial setup
+    try {
+      const stored = localStorage.getItem('cbtester_token');
+      if (stored) {
+        authToken = stored;
+        setAuthToken(stored, '');
+        loadMandates();
+      }
+    } catch (e) {
+      // ignore storage errors
+    }
+  </script>
+</body>
+</html>

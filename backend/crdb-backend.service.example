@@ -1,0 +1,18 @@
+[Unit]
+Description=CRDB Integration Backend (Go)
+After=network.target
+
+[Service]
+User=root
+WorkingDirectory=/root/workspace/crdb/backend-crdb
+ExecStart=/usr/local/bin/crdb-backend
+EnvironmentFile=/root/workspace/crdb/backend-crdb/.env.production
+Environment=GIN_MODE=release
+Environment=FRONTEND_DIST_DIR=/root/workspace/crdb/frontend/dist
+Environment=LISTEN_ADDR=127.0.0.1:8080
+Environment=CORS_ALLOWED_ORIGINS=https://mandate.mascofinance.co.tz
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

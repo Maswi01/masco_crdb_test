@@ -134,6 +134,19 @@ export async function apiLogin(email, password) {
   return handleResponse(res);
 }
 
+export async function apiLogout(token) {
+  if (!token) return;
+  try {
+    await fetch(`${API_BASE_URL}/api/auth/logout`, {
+      method: 'POST',
+      headers: getAuthHeaders(token),
+      keepalive: true,
+    });
+  } catch {
+    // Local logout proceeds even when the server cannot be reached.
+  }
+}
+
 export async function fetchCustomers(authToken, { page, pageSize, search, branchId, createdFrom, createdTo } = {}) {
   const params = new URLSearchParams();
   if (page) params.append('page', page);

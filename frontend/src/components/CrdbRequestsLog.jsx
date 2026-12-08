@@ -2,9 +2,42 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { API_BASE_URL, isUserBusy } from '../api';
 import { useApp } from '../context/AppContext';
 
+// Log rows have no type column: lookups are GETs with an empty body; liquidations carry BillDetails "Liquidation".
+const getRequestType = (req) => {
+  if (!req.request_body || !req.request_body.trim()) return 'lookup';
+  try {
+    const body = JSON.parse(req.request_body);
+    const details = body.BillDetails ?? body.billDetails;
+    return String(details || '').trim().toLowerCase() === 'liquidation' ? 'liquidation' : 'creation';
+  } catch {
+    return 'creation';
+  }
+};
+
+// Account is in the body for mandate calls and the last URL segment for lookups.
+const getAccountNumber = (req) => {
+  try {
+    const body = JSON.parse(req.request_body || '');
+    if (body.DebitAccount) return String(body.DebitAccount);
+  } catch { /* fall through to URL */ }
+  if (getRequestType(req) === 'lookup') {
+    const last = (req.url || '').split('?')[0].split('/').filter(Boolean).pop();
+    return last ? decodeURIComponent(last) : '';
+  }
+  return '';
+};
+
+const prettyJson = (s) => {
+  try {
+    return JSON.stringify(JSON.parse(s), null, 2);
+  } catch {
+    return s || '';
+  }
+};
+
 export default function CrdbRequestsLog() {
   const { authToken } = useApp();
-  const [allRequests, setAllRequests] = useState([]);
+  const [rawRequests, setRawRequests] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState(null);
   const [showModal, setShowModal] = useState(false);
@@ -16,6 +49,11 @@ export default function CrdbRequestsLog() {
 
   // Filters
   const [statusFilter, setStatusFilter] = useState('');
+  const [crdbFilter, setCrdbFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [searchText, setSearchText] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
 
   useEffect(() => {
     fetchRequests();
@@ -23,7 +61,65 @@ export default function CrdbRequestsLog() {
       const interval = setInterval(() => { if (!isUserBusy()) fetchRequests(); }, 5000); // Refresh every 5 seconds (paused while typing)
       return () => clearInterval(interval);
     }
-  }, [statusFilter, autoRefresh]);
+  }, [autoRefresh]);
+
+  useEffect(() => { setPage(1); }, [statusFilter, crdbFilter, searchText, dateFrom, dateTo]);
+
+  const allRequests = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    const from = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
+    const to = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
+    return rawRequests.filter((req) => {
+      if (statusFilter) {
+        const code = parseInt(statusFilter);
+        if (code === 500 ? !(req.http_status >= 500) : req.http_status !== code) return false;
+      }
+      if (crdbFilter === 'success' && req.crdb_code !== 1000) return false;
+      if (crdbFilter === 'failed' && !(req.crdb_code && req.crdb_code !== 1000)) return false;
+      if (typeFilter && getRequestType(req) !== typeFilter) return false;
+      const t = new Date(req.time || 0).getTime();
+      if (from !== null && t < from) return false;
+      if (to !== null && t > to) return false;
+      if (q) {
+        const hay = `${req.checksum || ''} ${req.request_id || ''} ${getAccountNumber(req)} ${req.crdb_message || ''} ${req.url || ''} ${req.request_body || ''} ${req.raw_response || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [rawRequests, statusFilter, crdbFilter, typeFilter, searchText, dateFrom, dateTo]);
+
+  const download = (content, filename, type) => {
+    const url = URL.createObjectURL(new Blob([content], { type }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportCsv = () => {
+    const cols = ['time', 'request_id', 'type', 'account_number', 'http_status', 'crdb_code', 'crdb_message', 'checksum', 'url', 'request_body', 'raw_response'];
+    const esc = (v) => {
+      let s = v == null ? '' : String(v);
+      if (/^[=+\-@]/.test(s)) s = `'${s}`; // prevent spreadsheet formula injection
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const rows = [cols.join(',')].concat(allRequests.map((r) => cols.map((c) => esc(c === 'type' ? getRequestType(r) : c === 'account_number' ? getAccountNumber(r) : r[c])).join(',')));
+    download(rows.join('\n'), `crdb-requests-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8');
+  };
+
+  const exportJson = () => {
+    download(JSON.stringify(allRequests.map((r) => ({ ...r, type: getRequestType(r), account_number: getAccountNumber(r) })), null, 2), `crdb-requests-${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
+  };
+
+  const clearFilters = () => {
+    setStatusFilter('');
+    setCrdbFilter('');
+    setTypeFilter('');
+    setSearchText('');
+    setDateFrom('');
+    setDateTo('');
+  };
 
   const fetchRequests = async () => {
     setLoading(true);
@@ -38,19 +134,12 @@ export default function CrdbRequestsLog() {
       const data = await response.json();
       
       // Store all requests, then filter client-side
-      let filtered = [...(data.outbound || [])].sort((a, b) => {
+      const sorted = [...(data.outbound || [])].sort((a, b) => {
         const aTime = new Date(a.time || 0).getTime();
         const bTime = new Date(b.time || 0).getTime();
         return bTime - aTime;
       });
-      
-      if (statusFilter) {
-        const statusCode = parseInt(statusFilter);
-        filtered = filtered.filter(req => req.http_status === statusCode);
-      }
-      
-      setAllRequests(filtered);
-      setPage(1); // Reset to page 1 when filter changes
+      setRawRequests(sorted);
     } catch (error) {
       console.error('Failed to fetch CRDB requests:', error);
     } finally {
@@ -116,6 +205,74 @@ export default function CrdbRequestsLog() {
             </select>
           </div>
 
+          <div className="flex-1 min-w-[160px]">
+            <label htmlFor="crdb_code_filter" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">CRDB Status</label>
+            <select
+              id="crdb_code_filter"
+              name="crdb_code_filter"
+              value={crdbFilter}
+              onChange={(e) => setCrdbFilter(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">All</option>
+              <option value="success">Success</option>
+              <option value="failed">Failed</option>
+            </select>
+          </div>
+
+          <div className="flex-1 min-w-[160px]">
+            <label htmlFor="crdb_type_filter" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Request Type</label>
+            <select
+              id="crdb_type_filter"
+              name="crdb_type_filter"
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            >
+              <option value="">All</option>
+              <option value="creation">Mandate Creation</option>
+              <option value="liquidation">Liquidation</option>
+              <option value="lookup">Account Lookup</option>
+            </select>
+          </div>
+
+          <div className="flex-1 min-w-[200px]">
+            <label htmlFor="crdb_search" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Search</label>
+            <input
+              id="crdb_search"
+              name="crdb_search"
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Checksum, message, body..."
+              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="crdb_date_from" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">From</label>
+            <input
+              id="crdb_date_from"
+              name="crdb_date_from"
+              type="date"
+              value={dateFrom}
+              onChange={(e) => setDateFrom(e.target.value)}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="crdb_date_to" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">To</label>
+            <input
+              id="crdb_date_to"
+              name="crdb_date_to"
+              type="date"
+              value={dateTo}
+              onChange={(e) => setDateTo(e.target.value)}
+              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+
           {/* Auto-refresh Toggle */}
           <div className="flex items-center gap-2">
             <label htmlFor="crdb_auto_refresh" className="flex items-center gap-2 cursor-pointer">
@@ -137,6 +294,26 @@ export default function CrdbRequestsLog() {
             className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium"
           >
             Refresh
+          </button>
+          <button
+            onClick={clearFilters}
+            className="px-4 py-2 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition font-medium"
+          >
+            Clear
+          </button>
+          <button
+            onClick={exportCsv}
+            disabled={allRequests.length === 0}
+            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition font-medium disabled:opacity-50"
+          >
+            Export CSV
+          </button>
+          <button
+            onClick={exportJson}
+            disabled={allRequests.length === 0}
+            className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition font-medium disabled:opacity-50"
+          >
+            Export JSON
           </button>
         </div>
       </div>
@@ -285,7 +462,7 @@ export default function CrdbRequestsLog() {
               <div>
                 <label className="block text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">Request Body</label>
                 <pre className="bg-gray-100 dark:bg-gray-900 p-4 rounded text-xs overflow-x-auto border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100">
-                  {JSON.stringify(JSON.parse(selectedRequest.request_body), null, 2)}
+                  {prettyJson(selectedRequest.request_body)}
                 </pre>
               </div>
 
@@ -299,7 +476,7 @@ export default function CrdbRequestsLog() {
                       : 'bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-700 text-gray-900 dark:text-gray-100'
                   }`}>
                     <pre>
-                      {JSON.stringify(JSON.parse(selectedRequest.raw_response), null, 2)}
+                      {prettyJson(selectedRequest.raw_response)}
                     </pre>
                   </div>
                 </div>

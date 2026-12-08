@@ -23,7 +23,7 @@ export function IpsecTunnelConfig() {
     restartAfterSave: false,
   });
 
-  const canView = Array.isArray(user?.permissions) && user.permissions.some((p) => p === 'system.read');
+  const canView = Array.isArray(user?.permissions) && user.permissions.some((p) => p === 'system.config');
 
   useEffect(() => {
     if (!canView) return;

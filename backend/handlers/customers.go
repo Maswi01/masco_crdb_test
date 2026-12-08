@@ -3,11 +3,14 @@ package handlers
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"masco_crdb_backend/models"
 	"net/http"
+	neturl "net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +19,73 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 )
+
+var (
+	accountNumberRe = regexp.MustCompile(`^[A-Za-z0-9-]{4,32}$`)
+	checkNumberRe   = regexp.MustCompile(`^[A-Za-z0-9/_.\- ]{1,50}$`)
+	phoneNumberRe   = regexp.MustCompile(`^[0-9+() -]{6,20}$`)
+	branchCodeRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,20}$`)
+)
+
+func validPersonName(s string, required bool) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return !required
+	}
+	return len(s) <= 100 && !hasControlChars(s) && !strings.ContainsAny(s, "<>")
+}
+
+// validateCustomerFields applies server-side validation regardless of frontend checks.
+func validateCustomerFields(first, middle, surname, check, account, phone string) error {
+	if !validPersonName(first, true) || !validPersonName(middle, false) || !validPersonName(surname, true) {
+		return errors.New("invalid customer name")
+	}
+	if !checkNumberRe.MatchString(check) {
+		return errors.New("invalid check number")
+	}
+	if !accountNumberRe.MatchString(account) {
+		return errors.New("invalid account number")
+	}
+	if phone != "" && !phoneNumberRe.MatchString(phone) {
+		return errors.New("invalid phone number")
+	}
+	return nil
+}
+
+func validateBranchFields(req CreateBranchRequest) error {
+	if !validPersonName(req.BranchName, true) || !branchCodeRe.MatchString(req.BranchCode) {
+		return errors.New("invalid branch name or code")
+	}
+	if len(req.Location) > 200 || hasControlChars(req.Location) || strings.ContainsAny(req.Location, "<>") {
+		return errors.New("invalid location")
+	}
+	if req.ContactPhone != "" && !phoneNumberRe.MatchString(req.ContactPhone) {
+		return errors.New("invalid contact phone")
+	}
+	return nil
+}
+
+// ensureBranchWritable confirms the branch exists and is within the caller's scope.
+func (h *CustomersHandler) ensureBranchWritable(r *http.Request, branchID int) error {
+	if branchID <= 0 {
+		return fmt.Errorf("%w: invalid branch id", errInvalid)
+	}
+	var exists int
+	if err := h.DB.QueryRow(`SELECT id FROM branches WHERE id = ?`, branchID).Scan(&exists); err != nil {
+		if err == sql.ErrNoRows {
+			return fmt.Errorf("%w: unknown branch", errInvalid)
+		}
+		return err
+	}
+	ok, err := userCanAccessBranch(h.DB, actorID(r), branchID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%w: you do not have access to this branch", errForbidden)
+	}
+	return nil
+}
 
 type CustomersHandler struct {
 	DB           *sql.DB
@@ -318,6 +388,11 @@ func (h *CustomersHandler) CreateBranch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if err := validateBranchFields(req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
 	const q = `
 		INSERT INTO branches (branch_name, branch_code, location, contact_phone, created_at)
 		VALUES (?, ?, ?, ?, NOW());
@@ -336,7 +411,7 @@ func (h *CustomersHandler) CreateBranch(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "CREATE_BRANCH", "branches", int(id), nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "CREATE_BRANCH", "branches", int(id), nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -357,7 +432,11 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 		http.Error(w, "account number is required", http.StatusBadRequest)
 		return
 	}
-
+	// Strict format check: the value is appended to an upstream URL path
+	if !accountNumberRe.MatchString(account) {
+		http.Error(w, "invalid account number", http.StatusBadRequest)
+		return
+	}
 	if h.TokenManager == nil {
 		http.Error(w, "token manager not configured", http.StatusInternalServerError)
 		return
@@ -376,7 +455,7 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 	}
 
 	requestID := uuid.New().String()
-	url := strings.TrimRight(cfg.AccountBasicDetailsEP, "/") + "/" + account
+	url := strings.TrimRight(cfg.AccountBasicDetailsEP, "/") + "/" + neturl.PathEscape(account)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		http.Error(w, "failed to build request", http.StatusInternalServerError)
@@ -397,20 +476,20 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 		return
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	bodyPreview := strings.TrimSpace(string(body))
 	if len(bodyPreview) > 500 {
 		bodyPreview = bodyPreview[:500] + "..."
 	}
 
-	// Build and log the curl command
+	// Build the curl command for troubleshooting; the bearer token is never stored or returned
 	curl := fmt.Sprintf(`curl -X GET "%s" \
   -H "Accept: application/json" \
   -H "Authorization: Bearer %s" \
   -H "RequestId: %s" \
 	  -H "Channel: MASCO" \
 	  -H "AppId: MASCO" \
-  -H "AppVersion: 1.0.0"`, url, token, requestID)
+  -H "AppVersion: 1.0.0"`, url, redactedPlacehold, requestID)
 
 	// Log to crdb_requests_logs
 	_, _ = h.DB.Exec(`
@@ -425,7 +504,7 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 	}
 	if resp.StatusCode >= 400 {
 		log.Printf("[CRDB ACCOUNT DETAILS] account=%s request_id=%s status=%d body=%s", account, requestID, resp.StatusCode, bodyPreview)
-		http.Error(w, fmt.Sprintf("CRDB rejected account lookup (status %d): %s", resp.StatusCode, bodyPreview), http.StatusBadGateway)
+		http.Error(w, fmt.Sprintf("CRDB rejected account lookup (status %d)", resp.StatusCode), http.StatusBadGateway)
 		return
 	}
 
@@ -491,6 +570,15 @@ func (h *CustomersHandler) CreateCustomer(w http.ResponseWriter, r *http.Request
 		http.Error(w, "missing required fields", http.StatusBadRequest)
 		return
 	}
+	if err := validateCustomerFields(req.FirstName, req.MiddleName, req.Surname, req.CheckNumber, req.AccountNumber, req.PhoneNumber); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The submitted branch must be one the caller is allowed to work in
+	if err := h.ensureBranchWritable(r, req.BranchID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
 
 	const q = `
 		INSERT INTO customers (
@@ -536,7 +624,7 @@ func (h *CustomersHandler) CreateCustomer(w http.ResponseWriter, r *http.Request
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "CREATE_CUSTOMER", "customers", int(id), nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "CREATE_CUSTOMER", "customers", int(id), nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -584,15 +672,22 @@ func (h *CustomersHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request
 		http.Error(w, "missing required fields", http.StatusBadRequest)
 		return
 	}
+	if err := validateCustomerFields(req.FirstName, req.MiddleName, req.Surname, req.CheckNumber, req.AccountNumber, req.PhoneNumber); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
-	// Check if customer exists
-	var existsID int
-	if err := h.DB.QueryRow("SELECT id FROM customers WHERE id = ? AND deleted_at IS NULL", customerID).Scan(&existsID); err != nil {
-		if err == sql.ErrNoRows {
+	// Check customer exists and lies within the caller's branch scope (out-of-scope reads as not found)
+	if err := userCanAccessCustomer(h.DB, actorID(r), customerID); err != nil {
+		if errors.Is(err, errNotFound) {
 			http.Error(w, "customer not found", http.StatusNotFound)
 			return
 		}
 		http.Error(w, "failed to check customer", http.StatusInternalServerError)
+		return
+	}
+	if err := h.ensureBranchWritable(r, req.BranchID); err != nil {
+		writeAccessError(w, err)
 		return
 	}
 
@@ -633,7 +728,7 @@ func (h *CustomersHandler) UpdateCustomer(w http.ResponseWriter, r *http.Request
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_CUSTOMER", "customers", customerID, nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_CUSTOMER", "customers", customerID, nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

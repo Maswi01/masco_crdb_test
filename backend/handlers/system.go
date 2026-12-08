@@ -2,12 +2,11 @@ package handlers
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"sort"
 	"strings"
@@ -111,7 +110,7 @@ func (h *SystemHandler) ServiceStatus(w http.ResponseWriter, r *http.Request) {
 	resp := CommandStatusResponse{Output: out}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 	} else {
 		resp.OK = true
 	}
@@ -128,7 +127,7 @@ func (h *SystemHandler) IPsecStatus(w http.ResponseWriter, r *http.Request) {
 	resp := CommandStatusResponse{Output: out}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 	} else {
 		resp.OK = true
 	}
@@ -147,7 +146,7 @@ func (h *SystemHandler) IPsecTunnels(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(struct {
 			Error string `json:"error"`
-		}{Error: err.Error()})
+		}{Error: "command failed"})
 		return
 	}
 
@@ -156,6 +155,10 @@ func (h *SystemHandler) IPsecTunnels(w http.ResponseWriter, r *http.Request) {
 	// visible in the UI.
 	confTunnels := parseIPsecConf()
 	enrichWithSecrets(confTunnels)
+	// Pre-shared keys are write-only: only their presence is reported.
+	for _, t := range confTunnels {
+		t.PSK = ""
+	}
 
 	// Dynamically enrich tunnels from the actual `ipsec status` output
 	// instead of relying on any hard-coded Masco/masco configuration.
@@ -193,6 +196,10 @@ func (h *SystemHandler) IPsecTunnelLogs(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
+	if !tunnelNameRe.MatchString(name) {
+		http.Error(w, "invalid tunnel name", http.StatusBadRequest)
+		return
+	}
 
 	// Get a recent slice of logs from the system journal and then
 	// filter them in-process for lines that mention the tunnel name.
@@ -200,7 +207,7 @@ func (h *SystemHandler) IPsecTunnelLogs(w http.ResponseWriter, r *http.Request) 
 	resp := CommandStatusResponse{}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 		resp.Output = raw
 	} else {
 		lines := strings.Split(raw, "\n")
@@ -237,21 +244,27 @@ func (h *SystemHandler) UpdateIPsecTunnel(w http.ResponseWriter, r *http.Request
 		http.Error(w, "name is required", http.StatusBadRequest)
 		return
 	}
+	if err := validateIPsecUpdate(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	if err := updateIPsecConfTunnel(req); err != nil {
-		http.Error(w, "failed to update ipsec.conf: "+err.Error(), http.StatusInternalServerError)
+		log.Printf("[SYSTEM] ipsec.conf update failed for tunnel %s", req.Name)
+		http.Error(w, "failed to update ipsec.conf", http.StatusInternalServerError)
 		return
 	}
 
 	if strings.TrimSpace(req.PSK) != "" {
 		if err := updateIPsecSecrets(req); err != nil {
-			http.Error(w, "failed to update ipsec.secrets: "+err.Error(), http.StatusInternalServerError)
+			log.Printf("[SYSTEM] ipsec.secrets update failed for tunnel %s", req.Name)
+			http.Error(w, "failed to update ipsec.secrets", http.StatusInternalServerError)
 			return
 		}
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_IPSEC_TUNNEL", "system", 0, nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_IPSEC_TUNNEL", "system", 0, nil, redactedIPsecRequest(req), ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -922,13 +935,13 @@ func (h *SystemHandler) RestartBackend(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 	} else {
 		resp.OK = true
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogAction(0, "RESTART_BACKEND", "system", 0, "", out, GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "RESTART_BACKEND", "system", 0, "", statusWord(err), ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -942,13 +955,13 @@ func (h *SystemHandler) RestartIPsec(w http.ResponseWriter, r *http.Request) {
 	resp := CommandStatusResponse{Output: out}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 	} else {
 		resp.OK = true
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogAction(0, "RESTART_IPSEC", "system", 0, "", out, GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "RESTART_IPSEC", "system", 0, "", statusWord(err), ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -961,12 +974,11 @@ func (h *SystemHandler) DeployBackend(w http.ResponseWriter, r *http.Request) {
 	// Trigger deployment in the background so this request can
 	// complete before systemd restarts the backend service.
 	go func() {
-		cmd := exec.Command("/usr/local/bin/deploy-backend-crdb")
-		_ = cmd.Run()
+		_, _ = runCommandTimeout(deployTimeout, "/usr/local/bin/deploy-backend-crdb")
 	}()
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogAction(0, "DEPLOY_BACKEND", "system", 0, "", "Deployment started", GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "DEPLOY_BACKEND", "system", 0, "", "Deployment started", ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -979,27 +991,28 @@ func (h *SystemHandler) DeployBackend(w http.ResponseWriter, r *http.Request) {
 // DeployFrontend executes a deployment helper script responsible for
 // building and deploying the frontend artifacts.
 func (h *SystemHandler) DeployFrontend(w http.ResponseWriter, r *http.Request) {
-	out, err := runCommand("/usr/local/bin/deploy-frontend-crdb")
+	out, err := runCommandTimeout(deployTimeout, "/usr/local/bin/deploy-frontend-crdb")
 	resp := CommandStatusResponse{Output: out}
 	if err != nil {
 		resp.OK = false
-		resp.Error = err.Error()
+		resp.Error = "command failed"
 	} else {
 		resp.OK = true
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogAction(0, "DEPLOY_FRONTEND", "system", 0, "", out, GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "DEPLOY_FRONTEND", "system", 0, "", statusWord(err), ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// Terminal executes an arbitrary shell command on the backend host and
-// returns its combined stdout/stderr. This is exposed to the admin UI as
-// a lightweight alternative to SSH and should only be accessible to
-// trusted operators.
+// Terminal executes a shell command on the backend host and returns its
+// combined stdout/stderr. It is the intended administrator feature, so the
+// route must be gated by the dedicated system.terminal permission. The
+// command (secrets redacted) is recorded together with the acting user and
+// IP before it runs; the output itself is never stored.
 func (h *SystemHandler) Terminal(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Command string `json:"command"`
@@ -1013,6 +1026,14 @@ func (h *SystemHandler) Terminal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "command is required", http.StatusBadRequest)
 		return
 	}
+	if len(cmd) > 4096 {
+		http.Error(w, "command too long", http.StatusBadRequest)
+		return
+	}
+
+	if h.AuditLogger != nil {
+		_ = h.AuditLogger.LogAction(actorID(r), "TERMINAL_COMMAND", "system", 0, "", RedactString(cmd), ClientIP(r))
+	}
 
 	out, err := runCommand("bash", "-lc", cmd)
 	resp := CommandStatusResponse{Output: out}
@@ -1024,22 +1045,22 @@ func (h *SystemHandler) Terminal(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogAction(0, "TERMINAL_COMMAND", "system", 0, "", cmd+" | "+out, GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "TERMINAL_COMMAND_RESULT", "system", 0, "", fmt.Sprintf("%s; output_bytes=%d", statusWord(err), len(out)), ClientIP(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-// runCommand is a small helper that executes a command and returns its
-// combined standard output and standard error as a string.
-func runCommand(name string, args ...string) (string, error) {
-	cmd := exec.Command(name, args...)
-	var buf bytes.Buffer
-	cmd.Stdout = &buf
-	cmd.Stderr = &buf
-	if err := cmd.Run(); err != nil {
-		return buf.String(), err
+func statusWord(err error) string {
+	if err != nil {
+		return "failed"
 	}
-	return buf.String(), nil
+	return "succeeded"
+}
+
+// runCommand executes a command with a timeout and a cap on captured output,
+// returning the combined standard output and standard error.
+func runCommand(name string, args ...string) (string, error) {
+	return runCommandTimeout(commandTimeout, name, args...)
 }

@@ -83,6 +83,8 @@ var (
 const maxCrdbCallLogs = 50
 
 func appendCrdbCallLog(logEntry crdbCallLog) {
+	// The in-memory log is served to administrators; never retain the bearer token
+	logEntry.Curl = redactCurl(logEntry.Curl)
 	crdbCallLogsMu.Lock()
 	defer crdbCallLogsMu.Unlock()
 

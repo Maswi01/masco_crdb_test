@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Menu } from 'lucide-react';
 import { AppContext, createPermissionHelpers } from './context/AppContext';
 import { PAGE_TO_PATH } from './navigation';
+import { apiLogout } from './api';
 import { Sidebar } from './components/Sidebar';
 import { Login } from './components/Login';
 import { Dashboard } from './components/Dashboard';
@@ -81,6 +82,8 @@ export default function App({ initialPage = 'dashboard' }) {
     resetIdleTimer();
   };
   const handleLogout = () => { 
+    // Revoke the server-side session; local state is cleared regardless of the outcome.
+    apiLogout(authToken);
     setIsAuthenticated(false); 
     setUser(null); 
     setAuthToken('');

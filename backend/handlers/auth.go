@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -18,6 +19,21 @@ type AuthHandler struct {
 	JWTSecret      []byte
 	SessionManager *SessionManager
 	AuditLogger    *AuditLogger
+	LoginGuard     *LoginGuard
+}
+
+func (h *AuthHandler) loginGuard() *LoginGuard {
+	if h.LoginGuard != nil {
+		return h.LoginGuard
+	}
+	return defaultLoginGuard
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
 }
 
 type LoginRequest struct {
@@ -54,6 +70,29 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
 		return
 	}
+	req.Email = strings.TrimSpace(req.Email)
+	ipAddress := GetIPAddress(r)
+
+	guard := h.loginGuard()
+	if locked, wait := guard.Locked(req.Email, ipAddress); locked {
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(wait.Seconds())+1))
+		http.Error(w, "too many failed attempts, try again later", http.StatusTooManyRequests)
+		return
+	}
+
+	failLogin := func(userID int, reason string) {
+		guard.Failure(req.Email, ipAddress)
+		if h.AuditLogger != nil {
+			// Never log the submitted password; only the attempted account and reason
+			_ = h.AuditLogger.LogAction(userID, "LOGIN_FAILED", "users", userID, "", fmt.Sprintf("Reason: %s, Email: %s", reason, truncate(req.Email, 100)), ipAddress)
+		}
+		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+	}
+
+	if len(req.Email) == 0 || len(req.Email) > 254 || len(req.Password) == 0 || len(req.Password) > maxPasswordBytes {
+		failLogin(0, "invalid_input")
+		return
+	}
 
 	const qUser = `
 		SELECT u.id, u.first_name, u.last_name, u.email, u.password_hash,
@@ -70,7 +109,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	)
 	err := h.DB.QueryRow(qUser, req.Email).Scan(&userID, &firstName, &lastName, &email, &passwordHash, &branchIDsStr)
 	if err == sql.ErrNoRows {
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		// Burn comparable CPU time so response timing does not reveal valid emails
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash, []byte(req.Password))
+		failLogin(0, "unknown_or_inactive_user")
 		return
 	} else if err != nil {
 		http.Error(w, "error fetching user", http.StatusInternalServerError)
@@ -79,9 +120,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	// Verify password using bcrypt hash stored in password_hash
 	if err := bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(req.Password)); err != nil {
-		http.Error(w, "invalid credentials", http.StatusUnauthorized)
+		failLogin(userID, "bad_password")
 		return
 	}
+	guard.Success(req.Email)
 
 	// Parse branch_ids from comma-separated string in users.branch_id
 	var branchIDs []int
@@ -171,6 +213,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// - System admin, Director: all branches (empty branchIDs array)
 	// - Zonal: multiple branches from users.branch_id (comma-separated)
 	// - Staff, Branch Manager: single branch from users.branch_id
+	// A user with no assigned branch gets no branch access (fail closed), matching the API scoping.
 	hasAllBranches := false
 
 	// Collect role names in lower-case
@@ -193,19 +236,16 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if hasRole("system admin") || hasRole("director") {
 		hasAllBranches = true
 		branchIDs = []int{} // Empty = all branches
-	} else {
-		// For Zonal, Staff, Branch Manager: use branch_ids already parsed from users.branch_id
-		// If no branches assigned, treat as all (shouldn't happen, but defensive)
-		if len(branchIDs) == 0 {
-			hasAllBranches = true
-		}
 	}
 
+	now := time.Now()
 	claims := jwt.MapClaims{
 		"user_id": userID,
 		"sub":     userID,
 		"email":   email,
-		"exp":     time.Now().Add(SessionDuration).Unix(),
+		"iat":     now.Unix(),
+		"jti":     uuid.New().String(),
+		"exp":     now.Add(SessionDuration).Unix(),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := token.SignedString(h.JWTSecret)
@@ -218,7 +258,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	refreshClaims := jwt.MapClaims{
 		"user_id": userID,
 		"type":    "refresh",
-		"exp":     time.Now().Add(RefreshTokenDuration).Unix(),
+		"iat":     now.Unix(),
+		"jti":     uuid.New().String(),
+		"exp":     now.Add(RefreshTokenDuration).Unix(),
 	}
 	refreshToken := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
 	signedRefresh, err := refreshToken.SignedString(h.JWTSecret)
@@ -228,14 +270,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Create session in database
-	ipAddress := GetIPAddress(r)
 	userAgent := r.Header.Get("User-Agent")
 	deviceInfo := extractDeviceInfo(userAgent)
 
 	sessionID, err := h.SessionManager.CreateSession(userID, signed, signedRefresh, deviceInfo, ipAddress, userAgent)
 	if err != nil {
-		fmt.Printf("[SESSION ERROR] Failed to create session: %v\n", err)
-		// Continue even if session creation fails (for backward compatibility)
+		log.Printf("[SESSION ERROR] Failed to create session for user %d", userID)
+		http.Error(w, "could not start session", http.StatusInternalServerError)
+		return
 	}
 
 	// Log successful login
@@ -264,52 +306,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 // ChangePassword allows the currently authenticated user to change their own password.
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
-	// Extract and verify Bearer token
-	authHeader := r.Header.Get("Authorization")
-	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		http.Error(w, "missing or invalid authorization header", http.StatusUnauthorized)
+	// The route sits behind RequireAuth, which already validated the token and session
+	userID := actorID(r)
+	if userID == 0 {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-
-	tokenString := strings.TrimSpace(strings.TrimPrefix(authHeader, "Bearer "))
-	if tokenString == "" {
-		http.Error(w, "invalid token", http.StatusUnauthorized)
-		return
-	}
-
-	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-		}
-		return h.JWTSecret, nil
-	})
-	if err != nil || !token.Valid {
-		http.Error(w, "invalid token", http.StatusUnauthorized)
-		return
-	}
-
-	claims, ok := token.Claims.(jwt.MapClaims)
-	if !ok {
-		http.Error(w, "invalid token claims", http.StatusUnauthorized)
-		return
-	}
-
-	sub, ok := claims["sub"]
-	if !ok {
-		http.Error(w, "missing subject in token", http.StatusUnauthorized)
-		return
-	}
-
-	var userID int
-	switch v := sub.(type) {
-	case float64:
-		userID = int(v)
-	case int:
-		userID = v
-	default:
-		http.Error(w, "invalid subject in token", http.StatusUnauthorized)
-		return
-	}
+	currentToken := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 
 	var req ChangePasswordRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -319,6 +322,14 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	if req.CurrentPassword == "" || req.NewPassword == "" {
 		http.Error(w, "current_password and new_password are required", http.StatusBadRequest)
+		return
+	}
+	if err := ValidatePasswordPolicy(req.NewPassword); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.NewPassword == req.CurrentPassword {
+		http.Error(w, "new password must differ from the current password", http.StatusBadRequest)
 		return
 	}
 
@@ -336,6 +347,9 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
 	// Verify current password
 	if err := bcrypt.CompareHashAndPassword([]byte(existingHash), []byte(req.CurrentPassword)); err != nil {
+		if h.AuditLogger != nil {
+			_ = h.AuditLogger.LogAction(userID, "CHANGE_PASSWORD_FAILED", "users", userID, "", "Current password incorrect", GetIPAddress(r))
+		}
 		http.Error(w, "current password is incorrect", http.StatusUnauthorized)
 		return
 	}
@@ -351,6 +365,13 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.DB.Exec(updateQ, string(newHash), userID); err != nil {
 		http.Error(w, "failed to update password", http.StatusInternalServerError)
 		return
+	}
+
+	// A password change ends every other session of this account
+	if h.SessionManager != nil {
+		if err := h.SessionManager.RevokeOtherUserSessions(userID, currentToken); err != nil {
+			log.Printf("[SESSION] failed to revoke other sessions after password change for user %d", userID)
+		}
 	}
 
 	if h.AuditLogger != nil {
@@ -377,7 +398,7 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	if h.SessionManager != nil {
 		err := h.SessionManager.RevokeSession(tokenString)
 		if err != nil {
-			fmt.Printf("[LOGOUT ERROR] Failed to revoke session: %v\n", err)
+			log.Printf("[LOGOUT ERROR] Failed to revoke session for user %d", userID)
 		}
 	}
 

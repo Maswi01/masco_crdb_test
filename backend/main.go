@@ -137,6 +137,10 @@ func main() {
 
 	cfg := config.LoadConfig()
 	allowedOrigins := parseAllowedOrigins(cfg.AllowedCORS)
+	handlers.SetTrustedProxies(cfg.TrustedProxies)
+	for _, w := range config.SecurityWarnings(cfg) {
+		log.Printf("[SECURITY WARNING] %s", w)
+	}
 
 	db, err := OpenDB(cfg)
 	if err != nil {
@@ -145,9 +149,15 @@ func main() {
 	}
 	defer db.Close()
 
+	if err := handlers.EnsureSecurityPermissions(db); err != nil {
+		log.Printf("[SECURITY WARNING] could not seed sensitive-operation permissions: %v (apply backend/migrate_system_permissions.sql)", err)
+	}
+
 	r := chi.NewRouter()
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
+	r.Use(handlers.SecurityHeaders)
+	r.Use(handlers.MaxBodyBytes(1 << 20))
 	r.Use(corsMiddleware(allowedOrigins))
 	r.Use(handlers.RateLimitMiddleware(100, 5*time.Minute))
 
@@ -202,8 +212,9 @@ func main() {
 	}
 	reportHandler := &handlers.ReportHandler{DB: db}
 	usersHandler := &handlers.UsersHandler{
-		DB:          db,
-		AuditLogger: auditLogger,
+		DB:             db,
+		AuditLogger:    auditLogger,
+		SessionManager: sessionManager,
 	}
 	systemHandler := &handlers.SystemHandler{
 		StartTime:   time.Now(),
@@ -217,12 +228,18 @@ func main() {
 
 	// Public routes (no auth required)
 	r.Post("/api/auth/login", authHandler.Login)
-	r.Post("/api/crdb/callback", mandatesHandler.CrdbUnifiedCallback)
-	r.Get("/api/docs", handlers.APIDocs)
+	callbackAuth := handlers.CallbackAuth(handlers.CallbackAuthConfig{
+		SharedSecret: cfg.CallbackSecret,
+		HMACSecret:   cfg.CallbackHMACSecret,
+		AllowedIPs:   cfg.CallbackAllowedIPs,
+	})
+	r.With(callbackAuth).Post("/api/crdb/callback", mandatesHandler.CrdbUnifiedCallback)
 
 	// Protected routes (auth required)
 	r.Group(func(r chi.Router) {
 		r.Use(authMiddleware.RequireAuth)
+
+		r.Get("/api/docs", handlers.APIDocs)
 
 		r.Post("/api/auth/change-password", authHandler.ChangePassword)
 		r.Post("/api/auth/logout", authHandler.Logout)
@@ -239,7 +256,7 @@ func main() {
 
 		// Branch routes
 		r.Get("/api/branches", customersHandler.ListBranches)
-		r.Post("/api/branches", customersHandler.CreateBranch)
+		r.With(handlers.RequirePermission("branches.manage")).Post("/api/branches", customersHandler.CreateBranch)
 		r.With(handlers.RequireAnyPermission("customers.create", "customers.read")).Get("/api/crdb/account-details/{account}", customersHandler.GetAccountBasicDetails)
 
 		// Mandate routes
@@ -283,16 +300,25 @@ func main() {
 		r.With(handlers.RequirePermission("system.read")).Get("/api/system/ipsec-status", systemHandler.IPsecStatus)
 		r.With(handlers.RequirePermission("system.read")).Get("/api/system/ipsec-tunnels", systemHandler.IPsecTunnels)
 		r.With(handlers.RequirePermission("system.read")).Get("/api/system/ipsec-tunnel-logs", systemHandler.IPsecTunnelLogs)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/ipsec-tunnel/update", systemHandler.UpdateIPsecTunnel)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/backend-restart", systemHandler.RestartBackend)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/ipsec-restart", systemHandler.RestartIPsec)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/deploy-backend", systemHandler.DeployBackend)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/deploy-frontend", systemHandler.DeployFrontend)
-		r.With(handlers.RequirePermission("system.read")).Post("/api/system/terminal", systemHandler.Terminal)
+		r.With(handlers.RequirePermission("system.config")).Post("/api/system/ipsec-tunnel/update", systemHandler.UpdateIPsecTunnel)
+		r.With(handlers.RequirePermission("system.restart")).Post("/api/system/backend-restart", systemHandler.RestartBackend)
+		r.With(handlers.RequirePermission("system.restart")).Post("/api/system/ipsec-restart", systemHandler.RestartIPsec)
+		r.With(handlers.RequirePermission("system.deploy")).Post("/api/system/deploy-backend", systemHandler.DeployBackend)
+		r.With(handlers.RequirePermission("system.deploy")).Post("/api/system/deploy-frontend", systemHandler.DeployFrontend)
+		r.With(handlers.RequirePermission("system.terminal")).Post("/api/system/terminal", systemHandler.Terminal)
 	})
 
+	srv := &http.Server{
+		Addr:              cfg.ListenAddr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      5 * time.Minute, // long enough for the CRDB gateway and frontend deploy calls
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	log.Printf("Backend listening on %s", cfg.ListenAddr)
-	if err := http.ListenAndServe(cfg.ListenAddr, r); err != nil {
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatalf("server error: %v", err)
 	}
 }

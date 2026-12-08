@@ -19,6 +19,11 @@ type Config struct {
 	AuthToken    string
 	ListenAddr   string
 	AllowedCORS  string
+
+	TrustedProxies     string
+	CallbackSecret     string
+	CallbackHMACSecret string
+	CallbackAllowedIPs string
 }
 
 func LoadConfig() Config {
@@ -35,6 +40,11 @@ func LoadConfig() Config {
 		AuthToken:    getEnv("CRDB_AUTH_TOKEN"),
 		ListenAddr:   getEnvDefault("LISTEN_ADDR", "127.0.0.1:8080"),
 		AllowedCORS:  getEnv("CORS_ALLOWED_ORIGINS"),
+
+		TrustedProxies:     getEnv("TRUSTED_PROXIES"),
+		CallbackSecret:     strings.TrimSpace(getEnv("CRDB_CALLBACK_SECRET")),
+		CallbackHMACSecret: strings.TrimSpace(getEnv("CRDB_CALLBACK_HMAC_SECRET")),
+		CallbackAllowedIPs: getEnv("CRDB_CALLBACK_ALLOWED_IPS"),
 	}
 }
 
@@ -48,6 +58,19 @@ func getEnvDefault(key, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// SecurityWarnings lists non-fatal configuration weaknesses to surface at startup.
+// It never includes secret values.
+func SecurityWarnings(cfg Config) []string {
+	var warnings []string
+	if len(cfg.JWTSecret) < 32 {
+		warnings = append(warnings, "JWT_SECRET is shorter than 32 characters; use a long random value")
+	}
+	if cfg.CallbackSecret == "" && cfg.CallbackHMACSecret == "" && strings.TrimSpace(cfg.CallbackAllowedIPs) == "" {
+		warnings = append(warnings, "/api/crdb/callback is unauthenticated; set CRDB_CALLBACK_SECRET, CRDB_CALLBACK_HMAC_SECRET and/or CRDB_CALLBACK_ALLOWED_IPS")
+	}
+	return warnings
 }
 
 func ValidateRequiredEnv() error {

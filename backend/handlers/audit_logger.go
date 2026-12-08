@@ -18,6 +18,8 @@ func NewAuditLogger(db *sql.DB) *AuditLogger {
 }
 
 func (al *AuditLogger) LogAction(userID int, action, tableName string, recordID int, oldValue, newValue, ipAddress string) error {
+	oldValue = RedactString(oldValue)
+	newValue = RedactString(newValue)
 	_, err := al.DB.Exec(`
 INSERT INTO audit_log (user_id, action, table_name, record_id, old_value, new_value, ip_address, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
@@ -30,15 +32,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
 }
 
 func (al *AuditLogger) LogActionJSON(userID int, action, tableName string, recordID int, oldData, newData interface{}, ipAddress string) error {
-	var oldJSON, newJSON string
-	if oldData != nil {
-		b, _ := json.Marshal(oldData)
-		oldJSON = string(b)
-	}
-	if newData != nil {
-		b, _ := json.Marshal(newData)
-		newJSON = string(b)
-	}
+	oldJSON := RedactJSON(oldData)
+	newJSON := RedactJSON(newData)
 	return al.LogAction(userID, action, tableName, recordID, oldJSON, newJSON, ipAddress)
 }
 
@@ -76,6 +71,9 @@ func (al *AuditLogger) GetAuditLogs(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&log.ID, &log.UserID, &log.Action, &log.TableName, &log.RecordID, &log.OldValue, &log.NewValue, &log.IPAddress, &log.CreatedAt, &log.UserEmail); err != nil {
 			continue
 		}
+		// Older entries may predate redaction; mask secrets on the way out as well.
+		log.OldValue = RedactString(log.OldValue)
+		log.NewValue = RedactString(log.NewValue)
 		logs = append(logs, log)
 	}
 	if err := rows.Err(); err != nil {
@@ -109,12 +107,7 @@ func (al *AuditLogger) GetUserAuditLogs(userID int, limit int) ([]models.AuditLo
 	return logs, nil
 }
 
+// GetIPAddress returns the client address, honouring forwarding headers only from trusted proxies.
 func GetIPAddress(r *http.Request) string {
-	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
-		return forwarded
-	}
-	if realIP := r.Header.Get("X-Real-IP"); realIP != "" {
-		return realIP
-	}
-	return r.RemoteAddr
+	return ClientIP(r)
 }

@@ -52,6 +52,19 @@ func (h *PaymentsHandler) HandlePaymentCallback(requestId string, status string,
 		*amount = 0
 	}
 
+	// Replay protection: a callback repeating a known transaction reference is acknowledged
+	// without recording (and crediting) the payment a second time.
+	if paymentStatus == "Successful" && data.TransactionReference != nil && strings.TrimSpace(*data.TransactionReference) != "" {
+		var existing int
+		dupErr := h.DB.QueryRow(`SELECT COUNT(*) FROM payments WHERE mandate_id = ? AND transaction_reference = ? AND status = 'Successful'`, mandateID, *data.TransactionReference).Scan(&existing)
+		if dupErr != nil {
+			return dupErr
+		}
+		if existing > 0 {
+			return nil
+		}
+	}
+
 	// For successful payments, validate against mandate balance
 	var finalAmount *float64
 	var shouldCompleteMandate bool

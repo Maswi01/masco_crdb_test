@@ -10,7 +10,7 @@ export function ServerTerminal() {
   const [running, setRunning] = useState(false);
   const [history, setHistory] = useState([]);
 
-  const canUse = Array.isArray(user?.permissions) && user.permissions.some((p) => p === 'system.read');
+  const canUse = Array.isArray(user?.permissions) && user.permissions.some((p) => p === 'system.terminal');
 
   const handleRun = async (e) => {
     e.preventDefault();

@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math/big"
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +18,58 @@ import (
 )
 
 type UsersHandler struct {
-	DB          *sql.DB
-	AuditLogger *AuditLogger
+	DB             *sql.DB
+	AuditLogger    *AuditLogger
+	SessionManager *SessionManager
+}
+
+type UpdateUserRequest struct {
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Email     string `json:"email"`
+	BranchID  int    `json:"branch_id"`
+}
+
+var allowedUserStatuses = map[string]bool{"Active": true, "Blocked": true, "Inactive": true}
+
+// validateUserIdentity checks name and email fields server-side.
+func validateUserIdentity(first, last, email string) error {
+	for label, v := range map[string]string{"first_name": first, "last_name": last} {
+		if strings.TrimSpace(v) == "" || len(v) > 100 || hasControlChars(v) {
+			return fmt.Errorf("invalid %s", label)
+		}
+	}
+	if len(email) > 254 || hasControlChars(email) {
+		return fmt.Errorf("invalid email")
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return fmt.Errorf("invalid email")
+	}
+	return nil
+}
+
+func hasControlChars(s string) bool {
+	for _, c := range s {
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *UsersHandler) audit(r *http.Request, action string, targetID int, oldV, newV interface{}) {
+	if h.AuditLogger != nil {
+		_ = h.AuditLogger.LogActionJSON(actorID(r), action, "users", targetID, oldV, newV, GetIPAddress(r))
+	}
+}
+
+func (h *UsersHandler) revokeSessions(userID int) {
+	if h.SessionManager != nil {
+		if err := h.SessionManager.RevokeAllUserSessions(userID); err != nil {
+			log.Printf("[SESSION] failed to revoke sessions for user %d", userID)
+		}
+	}
 }
 
 type CreateUserRequest struct {
@@ -301,12 +353,22 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.FirstName == "" || req.LastName == "" || req.Email == "" || req.BranchID == 0 {
-		http.Error(w, "missing required fields", http.StatusBadRequest)
+	if err := validateUserIdentity(req.FirstName, req.LastName, req.Email); err != nil || req.BranchID <= 0 {
+		http.Error(w, "missing or invalid required fields", http.StatusBadRequest)
 		return
 	}
+	if err := ensureBranchesAssignable(h.DB, r, []int{req.BranchID}); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	callerPerms := permissionsFromContext(r)
+	for _, code := range req.Permissions {
+		if !callerPerms[code] {
+			http.Error(w, "you cannot grant a permission you do not hold", http.StatusForbidden)
+			return
+		}
+	}
 
-	// Generate secure random password
 	defaultPassword, err := generateSecurePassword(16)
 	if err != nil {
 		http.Error(w, "failed to generate password", http.StatusInternalServerError)
@@ -363,8 +425,11 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusCreated)
+	h.audit(r, "CREATE_USER", int(userID), nil, map[string]interface{}{
+		"email": req.Email, "first_name": req.FirstName, "last_name": req.LastName,
+		"branch_id": req.BranchID, "permissions": req.Permissions,
+	})
+
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"id":         userID,
 		"email":      req.Email,
@@ -375,37 +440,54 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 
 // UpdateUser updates a user's basic information (name, email, branch).
 func (h *UsersHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		http.Error(w, "missing user id", http.StatusBadRequest)
+	targetID, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || targetID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
 		return
 	}
 
-	var req CreateUserRequest
+	var req UpdateUserRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
 		return
 	}
 
-	if req.FirstName == "" || req.LastName == "" || req.Email == "" {
-		http.Error(w, "missing required fields", http.StatusBadRequest)
+	if err := validateUserIdentity(req.FirstName, req.LastName, req.Email); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, targetID); err != nil {
+		writeAccessError(w, err)
 		return
 	}
 
-	const q = `
-		UPDATE users 
-		SET first_name = ?, last_name = ?, email = ?, branch_id = ? 
-		WHERE id = ?;
-	`
-	if _, err := h.DB.Exec(q, req.FirstName, req.LastName, req.Email, req.BranchID, userID); err != nil {
-		http.Error(w, "failed to update user", http.StatusInternalServerError)
-		return
+	// Branch is only changed when explicitly provided; a missing value keeps the current assignment
+	if req.BranchID != 0 {
+		if actorID(r) == targetID {
+			var current string
+			if err := h.DB.QueryRow(`SELECT COALESCE(branch_id, '') FROM users WHERE id = ?`, targetID).Scan(&current); err != nil || current != strconv.Itoa(req.BranchID) {
+				http.Error(w, "you cannot change your own branch assignment", http.StatusForbidden)
+				return
+			}
+		}
+		if err := ensureBranchesAssignable(h.DB, r, []int{req.BranchID}); err != nil {
+			writeAccessError(w, err)
+			return
+		}
+		const q = `UPDATE users SET first_name = ?, last_name = ?, email = ?, branch_id = ? WHERE id = ? AND deleted_at IS NULL;`
+		if _, err := h.DB.Exec(q, req.FirstName, req.LastName, req.Email, req.BranchID, targetID); err != nil {
+			http.Error(w, "failed to update user", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		const q = `UPDATE users SET first_name = ?, last_name = ?, email = ? WHERE id = ? AND deleted_at IS NULL;`
+		if _, err := h.DB.Exec(q, req.FirstName, req.LastName, req.Email, targetID); err != nil {
+			http.Error(w, "failed to update user", http.StatusInternalServerError)
+			return
+		}
 	}
 
-	if h.AuditLogger != nil {
-		uid, _ := strconv.Atoi(userID)
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_USER", "users", uid, nil, req, GetIPAddress(r))
-	}
+	h.audit(r, "UPDATE_USER", targetID, nil, req)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
@@ -413,9 +495,9 @@ func (h *UsersHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 
 // UpdateUserStatus sets a user's status (e.g., Active / Blocked).
 func (h *UsersHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		http.Error(w, "missing user id", http.StatusBadRequest)
+	targetID, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || targetID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
 		return
 	}
 
@@ -429,17 +511,29 @@ func (h *UsersHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "status is required", http.StatusBadRequest)
 		return
 	}
-
-	const q = `UPDATE users SET status = ? WHERE id = ?;`
-	if _, err := h.DB.Exec(q, req.Status, userID); err != nil {
-		http.Error(w, "failed to update status", http.StatusInternalServerError)
+	if !allowedUserStatuses[req.Status] {
+		http.Error(w, "invalid status", http.StatusBadRequest)
+		return
+	}
+	if err := ensureNotSelf(r, targetID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, targetID); err != nil {
+		writeAccessError(w, err)
 		return
 	}
 
-	if h.AuditLogger != nil {
-		uid, _ := strconv.Atoi(userID)
-		_ = h.AuditLogger.LogAction(0, "UPDATE_USER_STATUS", "users", uid, "", req.Status, GetIPAddress(r))
+	const q = `UPDATE users SET status = ? WHERE id = ? AND deleted_at IS NULL;`
+	if _, err := h.DB.Exec(q, req.Status, targetID); err != nil {
+		http.Error(w, "failed to update status", http.StatusInternalServerError)
+		return
 	}
+	if req.Status != "Active" {
+		h.revokeSessions(targetID)
+	}
+
+	h.audit(r, "UPDATE_USER_STATUS", targetID, nil, map[string]string{"status": req.Status})
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
@@ -447,16 +541,32 @@ func (h *UsersHandler) UpdateUserStatus(w http.ResponseWriter, r *http.Request) 
 
 // UpdateUserPermissions replaces a user's permissions with the provided list of permission codes.
 func (h *UsersHandler) UpdateUserPermissions(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		http.Error(w, "missing user id", http.StatusBadRequest)
+	targetID, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || targetID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
 		return
 	}
+	userID := targetID
 
 	var req UpdateUserPermissionsRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
 		return
+	}
+	if err := ensureNotSelf(r, targetID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, targetID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	callerPerms := permissionsFromContext(r)
+	for _, code := range req.Permissions {
+		if !callerPerms[code] {
+			http.Error(w, "you cannot grant a permission you do not hold", http.StatusForbidden)
+			return
+		}
 	}
 
 	tx, err := h.DB.Begin()
@@ -493,15 +603,25 @@ func (h *UsersHandler) UpdateUserPermissions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	h.audit(r, "UPDATE_USER_PERMISSIONS", targetID, nil, map[string]interface{}{"permissions": req.Permissions})
+
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
 }
 
 // ResetUserPassword resets a user's password to a default temporary value.
 func (h *UsersHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request) {
-	userID := chi.URLParam(r, "id")
-	if userID == "" {
-		http.Error(w, "missing user id", http.StatusBadRequest)
+	targetID, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil || targetID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
+		return
+	}
+	if err := ensureNotSelf(r, targetID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, targetID); err != nil {
+		writeAccessError(w, err)
 		return
 	}
 
@@ -517,16 +637,14 @@ func (h *UsersHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	const q = `UPDATE users SET password_hash = ? WHERE id = ?;`
-	if _, err := h.DB.Exec(q, string(hash), userID); err != nil {
+	const q = `UPDATE users SET password_hash = ? WHERE id = ? AND deleted_at IS NULL;`
+	if _, err := h.DB.Exec(q, string(hash), targetID); err != nil {
 		http.Error(w, "failed to reset password", http.StatusInternalServerError)
 		return
 	}
+	h.revokeSessions(targetID)
 
-	if h.AuditLogger != nil {
-		uid, _ := strconv.Atoi(userID)
-		_ = h.AuditLogger.LogAction(0, "RESET_USER_PASSWORD", "users", uid, "", "Password reset", GetIPAddress(r))
-	}
+	h.audit(r, "RESET_USER_PASSWORD", targetID, nil, map[string]string{"note": "Password reset"})
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{

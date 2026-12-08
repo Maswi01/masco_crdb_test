@@ -42,13 +42,10 @@ func (am *AuthMiddleware) RequireAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		// Parse and validate JWT
+		// Parse and validate JWT: only HS256 is accepted and an expiry is mandatory
 		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
-			}
 			return am.JWTSecret, nil
-		})
+		}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired())
 
 		if err != nil || !token.Valid {
 			http.Error(w, "Invalid token", http.StatusUnauthorized)
@@ -59,6 +56,12 @@ func (am *AuthMiddleware) RequireAuth(next http.Handler) http.Handler {
 		claims, ok := token.Claims.(jwt.MapClaims)
 		if !ok {
 			http.Error(w, "Invalid token claims", http.StatusUnauthorized)
+			return
+		}
+
+		// Refresh tokens must never be usable as access tokens
+		if tokenType, _ := claims["type"].(string); tokenType == "refresh" {
+			http.Error(w, "Invalid token", http.StatusUnauthorized)
 			return
 		}
 
@@ -76,6 +79,21 @@ func (am *AuthMiddleware) RequireAuth(next http.Handler) http.Handler {
 				http.Error(w, "Session expired or revoked", http.StatusUnauthorized)
 				return
 			}
+		}
+
+		// The account must still be active: blocked or deleted users lose access immediately
+		var status string
+		err = am.DB.QueryRow(`SELECT status FROM users WHERE id = ? AND deleted_at IS NULL`, userID).Scan(&status)
+		if err == sql.ErrNoRows || (err == nil && status != "Active") {
+			if am.SessionManager != nil {
+				_ = am.SessionManager.RevokeAllUserSessions(userID)
+			}
+			http.Error(w, "Account is not active", http.StatusUnauthorized)
+			return
+		}
+		if err != nil {
+			http.Error(w, "Failed to verify account", http.StatusInternalServerError)
+			return
 		}
 
 		// Load user permissions from database
@@ -214,7 +232,7 @@ func RateLimitMiddleware(maxRequests int, window time.Duration) func(http.Handle
 				return
 			}
 
-			ip := r.RemoteAddr
+			ip := ClientIP(r)
 			mu.Lock()
 			bucket, ok := buckets[ip]
 			now := time.Now()

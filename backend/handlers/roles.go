@@ -135,7 +135,23 @@ func (h *RolesHandler) CreateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.DB.Exec("INSERT INTO roles (name, description, is_system, can_have_multiple_branches) VALUES (?, ?, FALSE, ?)", req.Name, req.Description, req.CanHaveMultipleBranches)
+	if err := validateRoleFields(req.Name, req.Description); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := ensureCanGrantPermissionIDs(h.DB, r, req.PermissionIDs); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+
+	tx, err := h.DB.Begin()
+	if err != nil {
+		http.Error(w, "failed to create role", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+
+	result, err := tx.Exec("INSERT INTO roles (name, description, is_system, can_have_multiple_branches) VALUES (?, ?, FALSE, ?)", req.Name, req.Description, req.CanHaveMultipleBranches)
 	if err != nil {
 		http.Error(w, "failed to create role", http.StatusInternalServerError)
 		return
@@ -145,15 +161,19 @@ func (h *RolesHandler) CreateRole(w http.ResponseWriter, r *http.Request) {
 
 	// Attach permissions if provided
 	for _, permID := range req.PermissionIDs {
-		_, err := h.DB.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", id, permID)
+		_, err := tx.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", id, permID)
 		if err != nil {
 			http.Error(w, "failed to set role permissions", http.StatusInternalServerError)
 			return
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "failed to create role", http.StatusInternalServerError)
+		return
+	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "CREATE_ROLE", "roles", int(id), nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "CREATE_ROLE", "roles", int(id), nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -172,6 +192,11 @@ func (h *RolesHandler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	if err := validateRoleFields(req.Name, req.Description); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -195,7 +220,7 @@ func (h *RolesHandler) UpdateRole(w http.ResponseWriter, r *http.Request) {
 
 	if h.AuditLogger != nil {
 		rid, _ := strconv.Atoi(roleID)
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_ROLE", "roles", rid, nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_ROLE", "roles", rid, nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -226,23 +251,39 @@ func (h *RolesHandler) UpdateRolePermissions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	_, err = h.DB.Exec("DELETE FROM role_permissions WHERE role_id = ?", roleID)
+	if err := ensureCanGrantPermissionIDs(h.DB, r, req.PermissionIDs); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+
+	tx, err := h.DB.Begin()
+	if err != nil {
+		http.Error(w, "failed to update permissions", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec("DELETE FROM role_permissions WHERE role_id = ?", roleID)
 	if err != nil {
 		http.Error(w, "failed to update permissions", http.StatusInternalServerError)
 		return
 	}
 
 	for _, permID := range req.PermissionIDs {
-		_, err = h.DB.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", roleID, permID)
+		_, err = tx.Exec("INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)", roleID, permID)
 		if err != nil {
 			http.Error(w, "failed to update permissions", http.StatusInternalServerError)
 			return
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "failed to update permissions", http.StatusInternalServerError)
+		return
+	}
 
 	if h.AuditLogger != nil {
 		rid, _ := strconv.Atoi(roleID)
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_ROLE_PERMISSIONS", "role_permissions", rid, nil, req.PermissionIDs, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_ROLE_PERMISSIONS", "role_permissions", rid, nil, req.PermissionIDs, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -272,7 +313,7 @@ func (h *RolesHandler) DeleteRole(w http.ResponseWriter, r *http.Request) {
 
 	if h.AuditLogger != nil {
 		rid, _ := strconv.Atoi(roleID)
-		_ = h.AuditLogger.LogAction(0, "DELETE_ROLE", "roles", rid, "", "", GetIPAddress(r))
+		_ = h.AuditLogger.LogAction(actorID(r), "DELETE_ROLE", "roles", rid, "", "", GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -356,6 +397,10 @@ func (h *RolesHandler) GetUserRolesAndPermissions(w http.ResponseWriter, r *http
 func (h *RolesHandler) UpdateUserRoles(w http.ResponseWriter, r *http.Request) {
 	userIDStr := chi.URLParam(r, "id")
 	userID, _ := strconv.Atoi(userIDStr)
+	if userID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
+		return
+	}
 
 	var req struct {
 		RoleIDs []int `json:"role_ids"`
@@ -366,22 +411,46 @@ func (h *RolesHandler) UpdateUserRoles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := h.DB.Exec("DELETE FROM user_roles WHERE user_id = ?", userID)
+	if err := ensureNotSelf(r, userID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, userID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanGrantRoleIDs(h.DB, r, req.RoleIDs); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+
+	tx, err := h.DB.Begin()
+	if err != nil {
+		http.Error(w, "failed to update user roles", http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+
+	_, err = tx.Exec("DELETE FROM user_roles WHERE user_id = ?", userID)
 	if err != nil {
 		http.Error(w, "failed to update user roles", http.StatusInternalServerError)
 		return
 	}
 
 	for _, roleID := range req.RoleIDs {
-		_, err = h.DB.Exec("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", userID, roleID)
+		_, err = tx.Exec("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)", userID, roleID)
 		if err != nil {
 			http.Error(w, "failed to update user roles", http.StatusInternalServerError)
 			return
 		}
 	}
+	if err := tx.Commit(); err != nil {
+		http.Error(w, "failed to update user roles", http.StatusInternalServerError)
+		return
+	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_USER_ROLES", "user_roles", userID, nil, req.RoleIDs, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_USER_ROLES", "user_roles", userID, nil, req.RoleIDs, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -391,6 +460,10 @@ func (h *RolesHandler) UpdateUserRoles(w http.ResponseWriter, r *http.Request) {
 func (h *RolesHandler) UpdateUserBranchAccess(w http.ResponseWriter, r *http.Request) {
 	userIDStr := chi.URLParam(r, "id")
 	userID, _ := strconv.Atoi(userIDStr)
+	if userID <= 0 {
+		http.Error(w, "invalid user id", http.StatusBadRequest)
+		return
+	}
 
 	var req struct {
 		BranchIDs      []int `json:"branch_ids"`
@@ -399,6 +472,24 @@ func (h *RolesHandler) UpdateUserBranchAccess(w http.ResponseWriter, r *http.Req
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
+		return
+	}
+
+	if err := ensureNotSelf(r, userID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if err := ensureCanManageUser(h.DB, r, userID); err != nil {
+		writeAccessError(w, err)
+		return
+	}
+	if req.HasAllBranches {
+		if callerAll, _, err := getUserBranchScope(h.DB, actorID(r)); err != nil || !callerAll {
+			http.Error(w, "only all-branch users may grant all-branch access", http.StatusForbidden)
+			return
+		}
+	} else if err := ensureBranchesAssignable(h.DB, r, req.BranchIDs); err != nil {
+		writeAccessError(w, err)
 		return
 	}
 
@@ -422,13 +513,13 @@ func (h *RolesHandler) UpdateUserBranchAccess(w http.ResponseWriter, r *http.Req
 	// Update users table with comma-separated branch_ids
 	const updateQ = `UPDATE users SET branch_id = ? WHERE id = ?`
 	if _, err := h.DB.Exec(updateQ, branchIDsStr, userID); err != nil {
-		log.Printf("Failed to update branch_id for user %d: %v", userID, err)
+		log.Printf("Failed to update branch_id for user %d", userID)
 		http.Error(w, "failed to update branch access", http.StatusInternalServerError)
 		return
 	}
 
 	if h.AuditLogger != nil {
-		_ = h.AuditLogger.LogActionJSON(0, "UPDATE_USER_BRANCH_ACCESS", "users", userID, nil, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(actorID(r), "UPDATE_USER_BRANCH_ACCESS", "users", userID, nil, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

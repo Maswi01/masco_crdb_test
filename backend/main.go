@@ -201,8 +201,8 @@ func main() {
 	}
 	paymentsHandler := &handlers.PaymentsHandler{DB: db}
 
-	// Start background token refresh (fetches immediately, then every 55 minutes)
-	tokenManager.StartBackgroundRefresh()
+	// Run in background so the HTTP server starts even if CRDB OAuth is unavailable.
+	go tokenManager.StartBackgroundRefresh()
 
 	mandatesHandler := &handlers.MandatesHandler{
 		DB:              db,

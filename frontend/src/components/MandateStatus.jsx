@@ -88,9 +88,19 @@ export function MandateStatus() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-gray-800 dark:text-gray-100">Mandate Status</h1>
-        <button type="button" onClick={() => { setResults([]); setSelected({}); }} className="inline-flex items-center gap-2 px-3 py-2 text-sm border rounded-lg">
-          <RefreshCw className="w-4 h-4" /> Clear
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => { setResults([]); setSelected({}); }} className="inline-flex items-center gap-2 px-3 py-2 text-sm border rounded-lg">
+            <RefreshCw className="w-4 h-4" /> Clear
+          </button>
+          <button
+            type="button"
+            onClick={run}
+            disabled={loading || selectedCount === 0}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm disabled:opacity-50"
+          >
+            {loading ? 'Checking...' : `Check status${selectedCount ? ` (${selectedCount})` : ''}`}
+          </button>
+        </div>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400 max-w-3xl">
         Check the status CRDB holds for one or more mandates and compare it with our records. Nothing is changed locally.
@@ -135,20 +145,12 @@ export function MandateStatus() {
               </label>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={run}
-            disabled={loading || selectedCount === 0}
-            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm disabled:opacity-50"
-          >
-            {loading ? 'Checking...' : 'Check status'}
-          </button>
         </div>
 
         <div className="lg:col-span-2">
           {results.length === 0 ? (
             <div className="border-2 border-dashed rounded-lg p-10 text-center text-sm text-gray-500 dark:border-gray-700">
-              Select mandates and press Check status.
+              Select mandates, then press Check status at the top.
             </div>
           ) : (
             <div className="bg-white dark:bg-gray-900 rounded-lg shadow overflow-x-auto">

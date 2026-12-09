@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"fmt"
+	"log"
 	"masco_crdb_backend/models"
 	"time"
 
@@ -25,8 +26,12 @@ func NewSessionManager(db *sql.DB) *SessionManager {
 func (sm *SessionManager) CreateSession(userID int, token, refreshToken, deviceInfo, ipAddress, userAgent string) (string, error) {
 	sessionID := uuid.New().String()
 	expiresAt := time.Now().Add(SessionDuration)
-	_, err := sm.DB.Exec("INSERT INTO session_tokens (user_id, session_id, token, refresh_token, device_info, ip_address, user_agent, expires_at, is_active, revoked, created_at, last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NOW(), NOW())", userID, sessionID, hashToken(token), hashToken(refreshToken), deviceInfo, ipAddress, userAgent, expiresAt)
+	const q = "INSERT INTO session_tokens (user_id, session_id, token, refresh_token, device_info, ip_address, user_agent, expires_at, is_active, revoked, created_at, last_activity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, NOW(), NOW())"
+	_, err := sm.DB.Exec(q, userID, sessionID, hashToken(token), hashToken(refreshToken), deviceInfo, ipAddress, userAgent, expiresAt)
 	if err != nil {
+		// Token hashes are never logged; lengths help spot column-size overflows.
+		log.Printf("[SESSION DEBUG] SQL failed: %s | args: user_id=%d session_id=%s device_info_len=%d ip=%q user_agent_len=%d expires_at=%s | error: %v",
+			q, userID, sessionID, len(deviceInfo), ipAddress, len(userAgent), expiresAt.Format(time.RFC3339), err)
 		return "", fmt.Errorf("failed to create session: %w", err)
 	}
 	return sessionID, nil

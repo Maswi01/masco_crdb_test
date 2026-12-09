@@ -114,6 +114,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		failLogin(0, "unknown_or_inactive_user")
 		return
 	} else if err != nil {
+		log.Printf("[LOGIN DEBUG] user lookup SQL failed: %s | error: %v", qUser, err)
 		http.Error(w, "error fetching user", http.StatusInternalServerError)
 		return
 	}
@@ -275,7 +276,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	sessionID, err := h.SessionManager.CreateSession(userID, signed, signedRefresh, deviceInfo, ipAddress, userAgent)
 	if err != nil {
-		log.Printf("[SESSION ERROR] Failed to create session for user %d", userID)
+		log.Printf("[SESSION ERROR] Failed to create session for user %d: %v", userID, err)
 		http.Error(w, "could not start session", http.StatusInternalServerError)
 		return
 	}

@@ -31,6 +31,7 @@ type MandateReport struct {
 	BranchName        *string   `json:"branch_name,omitempty"`
 	PhoneNumber       *string   `json:"phone_number,omitempty"`
 	AccountNumber     *string   `json:"account_number,omitempty"`
+	RequestID         string    `json:"request_id,omitempty"`
 }
 
 type PaymentReport struct {
@@ -64,7 +65,7 @@ func (h *ReportHandler) ListMandatesReport(w http.ResponseWriter, r *http.Reques
 			m.start_date, m.end_date, m.frequency, m.frequency_type,
 			m.status, m.created_at,
 			CONCAT(c.first_name, ' ', IFNULL(c.middle_name, ''), ' ', c.surname) AS customer_name,
-			c.check_number, b.branch_name, c.phone_number, c.account_number
+			c.check_number, b.branch_name, c.phone_number, c.account_number, m.request_id
 		FROM mandates m
 		LEFT JOIN customers c ON m.customer_id = c.id
 		LEFT JOIN branches b ON c.branch_id = b.id
@@ -90,7 +91,7 @@ func (h *ReportHandler) ListMandatesReport(w http.ResponseWriter, r *http.Reques
 	for rows.Next() {
 		var m MandateReport
 		var customerName, checkNumber, branchName sql.NullString
-		var phoneNumber, accountNumber sql.NullString
+		var phoneNumber, accountNumber, requestID sql.NullString
 		if err := rows.Scan(
 			&m.ID,
 			&m.CustomerID,
@@ -107,11 +108,13 @@ func (h *ReportHandler) ListMandatesReport(w http.ResponseWriter, r *http.Reques
 			&branchName,
 			&phoneNumber,
 			&accountNumber,
+			&requestID,
 		); err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "scan error"})
 			return
 		}
+		m.RequestID = requestID.String
 		if customerName.Valid {
 			m.CustomerName = &customerName.String
 		} else {

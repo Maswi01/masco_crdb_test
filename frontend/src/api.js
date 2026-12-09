@@ -256,6 +256,24 @@ export async function liquidateMandate(payload, authToken) {
   return handleResponse(res);
 }
 
+export async function topupMandate(payload, authToken) {
+  const res = await fetch(`${API_BASE_URL}/api/mandates/topup`, {
+    method: 'POST',
+    headers: getAuthHeaders(authToken),
+    body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function lookupMandateStatuses(requestIds, authToken) {
+  const res = await fetch(`${API_BASE_URL}/api/mandates/status-lookup`, {
+    method: 'POST',
+    headers: getAuthHeaders(authToken),
+    body: JSON.stringify({ request_ids: requestIds }),
+  });
+  return handleResponse(res);
+}
+
 // Users management APIs
 export async function fetchUsers(authToken, { page, pageSize, search } = {}) {
   const params = new URLSearchParams();

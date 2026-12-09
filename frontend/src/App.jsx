@@ -15,6 +15,8 @@ import { CustomerReports } from './components/CustomerReports';
 import { MonthlyCollectionReport } from './components/MonthlyCollectionReport';
 import { CollectionReports } from './components/CollectionReports';
 import { LiquidateMandate } from './components/LiquidateMandate';
+import { TopupMandate } from './components/TopupMandate';
+import { MandateStatus } from './components/MandateStatus';
 import { UsersManagement } from './components/UsersManagement';
 import { SettingsPage } from './components/SettingsPage';
 import { SystemPanel } from './components/SystemPanel';
@@ -181,6 +183,8 @@ export default function App({ initialPage = 'dashboard' }) {
   const permissionHelpers = createPermissionHelpers(user);
   const canRequestDebit = permissionHelpers.hasPermission('mandates.create');
   const canLiquidateMandate = permissionHelpers.hasPermission('mandates.liquidate');
+  const canTopupMandate = permissionHelpers.hasPermission('mandates.topup');
+  const canLookupMandateStatus = permissionHelpers.hasPermission('mandates.status');
 
   return (
     <AppContext.Provider value={{ theme, toggleTheme, user, currentPage, setCurrentPage: navigateToPage, pageParams, authToken, setAuthToken, uiState, getViewState, updateViewState, ...permissionHelpers }}>
@@ -227,6 +231,8 @@ export default function App({ initialPage = 'dashboard' }) {
               {currentPage === 'registerBranch' && <RegisterBranch />}
               {currentPage === 'request' && (canRequestDebit ? <RequestDirectDebit /> : <Dashboard />)}
               {currentPage === 'liquidate' && (canLiquidateMandate ? <LiquidateMandate /> : <Dashboard />)}
+              {currentPage === 'topup' && (canTopupMandate ? <TopupMandate /> : <Dashboard />)}
+              {currentPage === 'mandateStatus' && (canLookupMandateStatus ? <MandateStatus /> : <Dashboard />)}
               {currentPage === 'mandateReports' && <Reports mode="mandates" />}
               {currentPage === 'paymentReports' && <Reports mode="payments" />}
               {currentPage === 'customerReports' && <CustomerReports />}

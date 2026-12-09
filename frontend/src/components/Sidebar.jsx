@@ -9,6 +9,8 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
   const canViewCustomers = hasAnyPermission(['customers.read', 'customers.create', 'customers.update']);
   const canRequestDebit = hasPermission('mandates.create');
   const canLiquidateMandate = hasPermission('mandates.liquidate');
+  const canTopupMandate = hasPermission('mandates.topup');
+  const canLookupMandateStatus = hasPermission('mandates.status');
   const canViewReports = hasPermission('reports.read');
   const canManageUsers = hasPermission('users.manage');
   const canManageRoles = hasPermission('roles.manage');
@@ -102,6 +104,28 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
             className={itemClasses('liquidate')}
           >
             <FileText className="w-4 h-4" /> Liquidate Mandate
+          </button>
+        )}
+        {canTopupMandate && (
+          <button
+            id="nav_topup"
+            name="nav_topup"
+            type="button"
+            onClick={() => setCurrentPage('topup')}
+            className={itemClasses('topup')}
+          >
+            <CreditCard className="w-4 h-4" /> Top-up Mandate
+          </button>
+        )}
+        {canLookupMandateStatus && (
+          <button
+            id="nav_mandate_status"
+            name="nav_mandate_status"
+            type="button"
+            onClick={() => setCurrentPage('mandateStatus')}
+            className={itemClasses('mandateStatus')}
+          >
+            <Activity className="w-4 h-4" /> Mandate Status
           </button>
         )}
         {canViewReports && (
@@ -363,6 +387,34 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
                   className={itemClasses('liquidate')}
                 >
                   <FileText className="w-4 h-4" /> Liquidate Mandate
+                </button>
+              )}
+              {canTopupMandate && (
+                <button
+                  id="nav_topup_mobile"
+                  name="nav_topup_mobile"
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('topup');
+                    setSidebarOpen(false);
+                  }}
+                  className={itemClasses('topup')}
+                >
+                  <CreditCard className="w-4 h-4" /> Top-up Mandate
+                </button>
+              )}
+              {canLookupMandateStatus && (
+                <button
+                  id="nav_mandate_status_mobile"
+                  name="nav_mandate_status_mobile"
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('mandateStatus');
+                    setSidebarOpen(false);
+                  }}
+                  className={itemClasses('mandateStatus')}
+                >
+                  <Activity className="w-4 h-4" /> Mandate Status
                 </button>
               )}
               {canViewReports && (

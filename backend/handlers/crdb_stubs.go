@@ -18,6 +18,7 @@ type crdbConfig struct {
 	AuthToken             string
 	TimeoutSeconds        int
 	AccountBasicDetailsEP string
+	MandateStatusEP       string
 }
 
 func loadCRDBConfig() crdbConfig {
@@ -36,6 +37,7 @@ func loadCRDBConfig() crdbConfig {
 		AuthToken:             os.Getenv("CRDB_AUTH_TOKEN"),
 		TimeoutSeconds:        crdbTimeoutSec,
 		AccountBasicDetailsEP: normalizeCRDBValue(os.Getenv("CRDB_ACCOUNT_DETAILS_EP")),
+		MandateStatusEP:       normalizeCRDBValue(os.Getenv("CRDB_MANDATE_STATUS_EP")),
 	}
 }
 

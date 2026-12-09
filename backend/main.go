@@ -263,6 +263,8 @@ func main() {
 		r.With(handlers.RequireAnyPermission("mandates.create", "mandates.liquidate", "reports.read")).Get("/api/mandates", reportHandler.ListMandatesReport)
 		r.With(handlers.RequirePermission("mandates.create")).Post("/api/mandates", mandatesHandler.CreateMandate)
 		r.With(handlers.RequirePermission("mandates.liquidate")).Post("/api/mandates/liquidate", mandatesHandler.LiquidateMandate)
+		r.With(handlers.RequirePermission("mandates.topup")).Post("/api/mandates/topup", mandatesHandler.TopupMandate)
+		r.With(handlers.RequirePermission("mandates.status")).Post("/api/mandates/status-lookup", mandatesHandler.LookupMandateStatuses)
 
 		// Payment routes
 		r.With(handlers.RequirePermission("reports.read")).Get("/api/payments", reportHandler.ListPaymentsReport)

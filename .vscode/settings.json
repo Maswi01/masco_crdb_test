@@ -1,6 +1,6 @@
 {
     "git.ignoreLimitWarning": true,
     "files.associations": {
-        "backend/*.sql": "plaintext"
+        "**/backend/*.sql": "plaintext"
     }
 }

@@ -260,7 +260,7 @@ export function CustomerReports() {
             />
           </div>
 
-          <div className="border rounded-lg dark:border-gray-700 max-h-[420px] overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
+          <div className="border rounded-lg dark:border-gray-700 max-h-105 overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
             {filteredCustomers.length === 0 && (
               <div className="p-4 text-sm text-gray-500 dark:text-gray-400">No customers found.</div>
             )}
@@ -354,7 +354,7 @@ export function CustomerReports() {
           <div>
             <h3 className="text-md font-semibold text-gray-800 dark:text-gray-100 mb-3">Mandates</h3>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-sm">
+              <table className="w-full min-w-225 text-sm">
                 <thead className="bg-gray-50 dark:bg-gray-700">
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">S/N</th>
@@ -457,7 +457,7 @@ export function CustomerReports() {
               )}
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-sm">
+              <table className="w-full min-w-225 text-sm">
                 <thead className="bg-gray-50 dark:bg-gray-700">
                   <tr>
                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">S/N</th>

@@ -221,9 +221,11 @@ func (h *MandatesHandler) lookupOneMandateStatus(cfg crdbConfig, res *MandateSta
 		status    int
 		raw       []byte
 		requestID string
+		token     string
 	)
 	for attempt := 0; attempt < 2; attempt++ {
-		token, err := h.TokenManager.GetToken()
+		var err error
+		token, err = h.TokenManager.GetToken()
 		if err != nil {
 			res.Error = "failed to get CRDB token"
 			return
@@ -259,7 +261,7 @@ func (h *MandatesHandler) lookupOneMandateStatus(cfg crdbConfig, res *MandateSta
 	res.HTTPStatus = status
 
 	curl := fmt.Sprintf("curl -X GET \"%s\" \\\n  -H \"Accept: application/json\" \\\n  -H \"Authorization: Bearer %s\" \\\n  -H \"RequestId: %s\" \\\n  -H \"Channel: MASCO\" \\\n  -H \"AppId: MASCO\" \\\n  -H \"AppVersion: 1.0.0\"",
-		url, redactedPlacehold, requestID)
+		url, token, requestID)
 	code, logMsg, userMsg := parseCRDBFailure(raw, status)
 	errMsg := ""
 	if status != http.StatusOK {

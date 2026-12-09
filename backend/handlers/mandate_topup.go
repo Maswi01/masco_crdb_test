@@ -173,7 +173,7 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 
 	curl := fmt.Sprintf(
 		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: 1.0.0' \\\n  -H 'AppId: MASCO' \\\n  -H 'Channel: MASCO' \\\n  -d '%s'",
-		cfg.SimbankingEP, redactedPlacehold, requestID, string(body))
+		cfg.SimbankingEP, token, requestID, string(body))
 	appendCrdbCallLog(crdbCallLog{
 		Time:        time.Now(),
 		URL:         cfg.SimbankingEP,

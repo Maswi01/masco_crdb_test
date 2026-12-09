@@ -253,7 +253,7 @@ export function LiquidateMandate() {
             />
           </div>
 
-          <div className="border rounded-lg dark:border-gray-700 max-h-[420px] overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
+          <div className="border rounded-lg dark:border-gray-700 max-h-105 overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
             {filteredMandates.length === 0 && (
               <div className="p-4 text-sm text-gray-500 dark:text-gray-400">No mandates found.</div>
             )}

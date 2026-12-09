@@ -179,7 +179,7 @@ export function CustomerList() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/60 bg-gradient-to-r from-indigo-50 to-blue-50 dark:from-indigo-950/30 dark:to-blue-950/20 p-4">
+        <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/60 bg-linear-to-r from-indigo-50 to-blue-50 dark:from-indigo-950/30 dark:to-blue-950/20 p-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">Summary</p>
@@ -193,7 +193,7 @@ export function CustomerList() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-emerald-100 dark:border-emerald-900/60 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 p-4">
+        <div className="rounded-xl border border-emerald-100 dark:border-emerald-900/60 bg-linear-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 p-4">
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">Overview</p>
@@ -209,7 +209,7 @@ export function CustomerList() {
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
-        <div className="flex-1 min-w-[200px]">
+        <div className="flex-1 min-w-50">
           <label htmlFor="customerlist_search" className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
             Search
           </label>
@@ -233,7 +233,7 @@ export function CustomerList() {
         </div>
         
         {(userHasAllBranches || userBranchIds.length > 0) && (
-          <div className="min-w-[180px]">
+          <div className="min-w-45">
             <label htmlFor="customerlist_branch_filter" className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
               Branch
             </label>
@@ -254,7 +254,7 @@ export function CustomerList() {
           </div>
         )}
 
-        <div className="min-w-[180px]">
+        <div className="min-w-45">
           <label htmlFor="customerlist_date_from" className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
             Registered From
           </label>
@@ -267,7 +267,7 @@ export function CustomerList() {
           />
         </div>
 
-        <div className="min-w-[180px]">
+        <div className="min-w-45">
           <label htmlFor="customerlist_date_to" className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
             Registered To
           </label>
@@ -308,7 +308,7 @@ export function CustomerList() {
         {error && !loading && (
           <div className="p-4 text-sm text-red-600 dark:text-red-400">{error}</div>
         )}
-        <table className="w-full min-w-[900px]">
+        <table className="w-full min-w-225">
           <thead className="bg-gray-50 dark:bg-gray-700">
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase">S/N</th>

@@ -361,7 +361,7 @@ export function RequestDirectDebit() {
             </div>
             <div className="md:col-span-2">
               <div className="text-gray-500 text-xs mb-1">Bill Details</div>
-              <div className="font-medium break-words">{formData.billDetails}</div>
+              <div className="font-medium wrap-break-word">{formData.billDetails}</div>
             </div>
           </div>
 

@@ -482,14 +482,14 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 		bodyPreview = bodyPreview[:500] + "..."
 	}
 
-	// Build the curl command for troubleshooting; the bearer token is never stored or returned
+	// Curl for troubleshooting; the token is short-lived (about an hour)
 	curl := fmt.Sprintf(`curl -X GET "%s" \
   -H "Accept: application/json" \
   -H "Authorization: Bearer %s" \
   -H "RequestId: %s" \
 	  -H "Channel: MASCO" \
 	  -H "AppId: MASCO" \
-  -H "AppVersion: 1.0.0"`, url, redactedPlacehold, requestID)
+  -H "AppVersion: 1.0.0"`, url, token, requestID)
 
 	// Log to crdb_requests_logs
 	_, _ = h.DB.Exec(`

@@ -133,7 +133,7 @@ export function TopupMandate() {
               placeholder="Search by customer, check number or request ID"
             />
           </div>
-          <div className="border rounded-lg dark:border-gray-700 max-h-[420px] overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
+          <div className="border rounded-lg dark:border-gray-700 max-h-105 overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
             {activeMandates.length === 0 && <div className="p-4 text-sm text-gray-500">No active mandates found.</div>}
             {activeMandates.map((m) => (
               <button

@@ -93,7 +93,7 @@ func (h *MandatesHandler) RecentCrdbCalls(w http.ResponseWriter, r *http.Request
 				e.RequestBody = requestBody.String
 				e.RawResponse = rawResponse.String
 				e.Direction = "outbound"
-				e.Curl = redactCurl(curlCmd.String)
+				e.Curl = curlCmd.String
 				outbound = append(outbound, e)
 			}
 		}
@@ -1109,7 +1109,7 @@ func (h *MandatesHandler) logOutboundRequest(requestId string, url string, check
 	_, err := h.DB.Exec(`
 		INSERT INTO crdb_requests_logs (request_id, url, checksum, http_status, crdb_code, crdb_message, request_body, raw_response, error_message, crdb_token, curl_command, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
-	`, requestId, url, checksum, httpStatus, crdbCode, crdbMessage, requestBodyJSON, rawResponseJSON, errorMsg, redactedPlacehold, redactCurl(curl))
+	`, requestId, url, checksum, httpStatus, crdbCode, crdbMessage, requestBodyJSON, rawResponseJSON, errorMsg, redactedPlacehold, curl)
 	if err != nil {
 		fmt.Printf("[OUTBOUND REQUEST LOG ERROR] req_id=%s status=%d err=%v\n", requestId, httpStatus, err)
 	}

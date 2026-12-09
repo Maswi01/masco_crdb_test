@@ -12,14 +12,11 @@ const matchBadge = {
   unknown: 'bg-gray-100 text-gray-700',
 };
 
-const parseIds = (text) =>
-  Array.from(new Set((text || '').split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)));
-
 export function MandateStatus() {
   const { authToken } = useApp();
   const [mandates, setMandates] = useState([]);
   const [search, setSearch] = useState('');
-  const [idsText, setIdsText] = useState('');
+  const [selected, setSelected] = useState({});
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [expanded, setExpanded] = useState(null);
@@ -33,28 +30,44 @@ export function MandateStatus() {
       });
   }, [authToken]);
 
+  // Request IDs stay internal; the UI identifies mandates by customer and check number.
+  const byRequestId = useMemo(() => {
+    const map = {};
+    (mandates || []).forEach((m) => {
+      if (m.request_id && (!map[m.request_id] || m.status === 'Active')) map[m.request_id] = m;
+    });
+    return map;
+  }, [mandates]);
+
   const filtered = useMemo(() => {
     const term = search.toLowerCase();
     return (mandates || [])
       .filter((m) => m.request_id)
-      .filter((m) => !term || [m.customer_name, m.check_number, m.request_id]
+      .filter((m) => !term || [m.customer_name, m.check_number, m.branch_name, m.status]
         .some((v) => (v || '').toString().toLowerCase().includes(term)))
       .slice(0, 100);
   }, [mandates, search]);
 
-  const addId = (id) => {
-    const ids = parseIds(idsText);
-    if (!ids.includes(id)) setIdsText([...ids, id].join('\n'));
+  const selectedCount = Object.values(selected).filter(Boolean).length;
+
+  const toggle = (m) => setSelected((prev) => ({ ...prev, [m.id]: !prev[m.id] }));
+
+  const selectAllShown = () => {
+    const next = { ...selected };
+    filtered.slice(0, MAX_IDS).forEach((m) => { next[m.id] = true; });
+    setSelected(next);
   };
 
   const run = async () => {
-    const ids = parseIds(idsText);
+    const ids = Array.from(new Set(
+      (mandates || []).filter((m) => selected[m.id] && m.request_id).map((m) => m.request_id),
+    ));
     if (ids.length === 0) {
-      Swal.fire({ icon: 'warning', title: 'No request IDs', text: 'Enter or select at least one request ID.' });
+      Swal.fire({ icon: 'warning', title: 'Nothing selected', text: 'Select at least one mandate.' });
       return;
     }
     if (ids.length > MAX_IDS) {
-      Swal.fire({ icon: 'warning', title: 'Too many IDs', text: `At most ${MAX_IDS} request IDs per lookup.` });
+      Swal.fire({ icon: 'warning', title: 'Too many mandates', text: `At most ${MAX_IDS} mandates per check.` });
       return;
     }
     setLoading(true);
@@ -75,12 +88,12 @@ export function MandateStatus() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h1 className="text-3xl font-bold text-gray-800 dark:text-gray-100">Mandate Status</h1>
-        <button type="button" onClick={() => { setResults([]); setIdsText(''); }} className="inline-flex items-center gap-2 px-3 py-2 text-sm border rounded-lg">
+        <button type="button" onClick={() => { setResults([]); setSelected({}); }} className="inline-flex items-center gap-2 px-3 py-2 text-sm border rounded-lg">
           <RefreshCw className="w-4 h-4" /> Clear
         </button>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400 max-w-3xl">
-        Query CRDB for the status of one or many mandates by request ID and compare it with our records. Nothing is changed locally.
+        Check the status CRDB holds for one or more mandates and compare it with our records. Nothing is changed locally.
       </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
@@ -95,55 +108,55 @@ export function MandateStatus() {
               onChange={(e) => setSearch(e.target.value)}
               autoComplete="off"
               className="w-full pl-9 pr-3 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-700"
-              placeholder="Search by customer, check number or request ID"
+              placeholder="Search by customer, check number or branch"
             />
+          </div>
+          <div className="flex items-center justify-between text-xs text-gray-600 dark:text-gray-400">
+            <span>{selectedCount} selected</span>
+            <button type="button" onClick={selectAllShown} className="text-indigo-600">Select shown</button>
           </div>
           <div className="border rounded-lg dark:border-gray-700 max-h-105 overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
             {filtered.length === 0 && <div className="p-4 text-sm text-gray-500">No mandates found.</div>}
             {filtered.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => addId(m.request_id)}
-                className="w-full text-left p-3 text-sm hover:bg-indigo-50 dark:hover:bg-gray-800"
-              >
-                <div className="font-semibold text-gray-900 dark:text-gray-100">{m.customer_name}</div>
-                <div className="text-xs text-gray-600 dark:text-gray-400">{m.request_id} · {m.status}</div>
-              </button>
+              <label key={m.id} htmlFor={`status_pick_${m.id}`} className="flex items-start gap-3 p-3 text-sm cursor-pointer hover:bg-indigo-50 dark:hover:bg-gray-800">
+                <input
+                  id={`status_pick_${m.id}`}
+                  name={`status_pick_${m.id}`}
+                  type="checkbox"
+                  checked={!!selected[m.id]}
+                  onChange={() => toggle(m)}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-semibold text-gray-900 dark:text-gray-100">{m.customer_name}</span>
+                  <span className="block text-xs text-gray-600 dark:text-gray-400">Check: {m.check_number || 'N/A'} · {m.status}</span>
+                  <span className="block text-xs text-gray-700 dark:text-gray-300">{m.total_amount} / {m.installment_amount}</span>
+                </span>
+              </label>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={run}
+            disabled={loading || selectedCount === 0}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm disabled:opacity-50"
+          >
+            {loading ? 'Checking...' : 'Check status'}
+          </button>
         </div>
 
-        <div className="lg:col-span-2 space-y-4">
-          <div className="bg-white dark:bg-gray-900 rounded-lg shadow p-4 space-y-3">
-            <label className="block text-xs font-medium text-gray-600 dark:text-gray-300" htmlFor="status_ids">
-              Request IDs (one per line or comma separated, max {MAX_IDS})
-            </label>
-            <textarea
-              id="status_ids"
-              name="status_ids"
-              rows={5}
-              value={idsText}
-              onChange={(e) => setIdsText(e.target.value)}
-              autoComplete="off"
-              className="w-full px-3 py-2 border rounded-lg font-mono text-sm dark:bg-gray-800 dark:border-gray-700"
-            />
-            <button
-              type="button"
-              onClick={run}
-              disabled={loading}
-              className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm disabled:opacity-50"
-            >
-              {loading ? 'Checking...' : 'Check status'}
-            </button>
-          </div>
-
-          {results.length > 0 && (
+        <div className="lg:col-span-2">
+          {results.length === 0 ? (
+            <div className="border-2 border-dashed rounded-lg p-10 text-center text-sm text-gray-500 dark:border-gray-700">
+              Select mandates and press Check status.
+            </div>
+          ) : (
             <div className="bg-white dark:bg-gray-900 rounded-lg shadow overflow-x-auto">
               <table className="min-w-full text-sm">
                 <thead className="text-left text-xs uppercase text-gray-500">
                   <tr>
-                    <th className="p-3">Request ID</th>
+                    <th className="p-3">Customer</th>
+                    <th className="p-3">Check no.</th>
                     <th className="p-3">Our status</th>
                     <th className="p-3">CRDB status</th>
                     <th className="p-3">Result</th>
@@ -151,36 +164,40 @@ export function MandateStatus() {
                   </tr>
                 </thead>
                 <tbody className="divide-y dark:divide-gray-800">
-                  {results.map((r) => (
-                    <React.Fragment key={r.request_id}>
-                      <tr>
-                        <td className="p-3 font-mono text-xs">{r.request_id}</td>
-                        <td className="p-3">{r.local_status || '-'}</td>
-                        <td className="p-3">{r.crdb_status || '-'}</td>
-                        <td className="p-3">
-                          {r.error ? (
-                            <span className="text-red-600 text-xs">{r.error}</span>
-                          ) : (
-                            <span className={`px-2 py-1 rounded text-xs ${matchBadge[r.match] || matchBadge.unknown}`}>{r.match}</span>
-                          )}
-                        </td>
-                        <td className="p-3">
-                          {r.crdb_response && (
-                            <button type="button" className="text-xs text-indigo-600" onClick={() => setExpanded(expanded === r.request_id ? null : r.request_id)}>
-                              {expanded === r.request_id ? 'Hide' : 'Raw'}
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                      {expanded === r.request_id && (
+                  {results.map((r) => {
+                    const m = byRequestId[r.request_id] || {};
+                    return (
+                      <React.Fragment key={r.request_id}>
                         <tr>
-                          <td colSpan={5} className="p-3 bg-gray-50 dark:bg-gray-800">
-                            <pre className="text-xs whitespace-pre-wrap break-all">{JSON.stringify(r.crdb_response, null, 2)}</pre>
+                          <td className="p-3">{m.customer_name || '-'}</td>
+                          <td className="p-3">{m.check_number || '-'}</td>
+                          <td className="p-3">{r.local_status || '-'}</td>
+                          <td className="p-3">{r.crdb_status || '-'}</td>
+                          <td className="p-3">
+                            {r.error ? (
+                              <span className="text-red-600 text-xs">{r.error}</span>
+                            ) : (
+                              <span className={`px-2 py-1 rounded text-xs ${matchBadge[r.match] || matchBadge.unknown}`}>{r.match}</span>
+                            )}
+                          </td>
+                          <td className="p-3">
+                            {r.crdb_response && (
+                              <button type="button" className="text-xs text-indigo-600" onClick={() => setExpanded(expanded === r.request_id ? null : r.request_id)}>
+                                {expanded === r.request_id ? 'Hide' : 'Details'}
+                              </button>
+                            )}
                           </td>
                         </tr>
-                      )}
-                    </React.Fragment>
-                  ))}
+                        {expanded === r.request_id && (
+                          <tr>
+                            <td colSpan={6} className="p-3 bg-gray-50 dark:bg-gray-800">
+                              <pre className="text-xs whitespace-pre-wrap wrap-break-word">{JSON.stringify(r.crdb_response, null, 2)}</pre>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

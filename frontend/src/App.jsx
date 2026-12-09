@@ -15,7 +15,7 @@ import { CustomerReports } from './components/CustomerReports';
 import { MonthlyCollectionReport } from './components/MonthlyCollectionReport';
 import { CollectionReports } from './components/CollectionReports';
 import { LiquidateMandate } from './components/LiquidateMandate';
-import { TopupMandate } from './components/TopupMandate';
+import { RestructureMandate } from './components/RestructureMandate';
 import { MandateStatus } from './components/MandateStatus';
 import { UsersManagement } from './components/UsersManagement';
 import { SettingsPage } from './components/SettingsPage';
@@ -183,7 +183,7 @@ export default function App({ initialPage = 'dashboard' }) {
   const permissionHelpers = createPermissionHelpers(user);
   const canRequestDebit = permissionHelpers.hasPermission('mandates.create');
   const canLiquidateMandate = permissionHelpers.hasPermission('mandates.liquidate');
-  const canTopupMandate = permissionHelpers.hasPermission('mandates.topup');
+  const canRestructureMandate = permissionHelpers.hasPermission('mandates.restructure');
   const canLookupMandateStatus = permissionHelpers.hasPermission('mandates.status');
 
   return (
@@ -231,7 +231,7 @@ export default function App({ initialPage = 'dashboard' }) {
               {currentPage === 'registerBranch' && <RegisterBranch />}
               {currentPage === 'request' && (canRequestDebit ? <RequestDirectDebit /> : <Dashboard />)}
               {currentPage === 'liquidate' && (canLiquidateMandate ? <LiquidateMandate /> : <Dashboard />)}
-              {currentPage === 'topup' && (canTopupMandate ? <TopupMandate /> : <Dashboard />)}
+              {currentPage === 'restructure' && (canRestructureMandate ? <RestructureMandate /> : <Dashboard />)}
               {currentPage === 'mandateStatus' && (canLookupMandateStatus ? <MandateStatus /> : <Dashboard />)}
               {currentPage === 'mandateReports' && <Reports mode="mandates" />}
               {currentPage === 'paymentReports' && <Reports mode="payments" />}

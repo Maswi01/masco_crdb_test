@@ -21,7 +21,7 @@ func (h *PaymentsHandler) HandlePaymentCallback(requestId string, status string,
 	var mandateID int
 	var mandateStatus string
 	var mandateTotalAmount float64
-	// Topped-up mandates share a request_id; the newest row is the current one.
+	// Restructured mandates share a request_id; the newest row is the current one.
 	err := h.DB.QueryRow(`SELECT id, status, total_amount FROM mandates WHERE request_id = ? ORDER BY id DESC LIMIT 1`, requestId).Scan(&mandateID, &mandateStatus, &mandateTotalAmount)
 	if err != nil {
 		return err

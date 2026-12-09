@@ -19,11 +19,11 @@ import (
 
 var trailingCommaRe = regexp.MustCompile(`,\s*([}\]])`)
 
-// topupInFlight stops two concurrent top-ups of the same request_id from both reaching CRDB.
-var topupInFlight sync.Map
+// restructureInFlight stops two concurrent restructures of the same request_id from both reaching CRDB.
+var restructureInFlight sync.Map
 
-// TopupMandateRequest reschedules an Active mandate under its existing request_id.
-type TopupMandateRequest struct {
+// RestructureMandateRequest reschedules an Active mandate under its existing request_id.
+type RestructureMandateRequest struct {
 	MandateID         int     `json:"mandateId"`
 	PhoneNumber       string  `json:"phoneNumber"`
 	DebitAccount      string  `json:"debitAccount"`
@@ -87,7 +87,7 @@ func parseCRDBFailure(raw []byte, httpStatus int) (code int, logMsg string, user
 
 	userMsg = logMsg
 	if userMsg == "" {
-		userMsg = "CRDB rejected top-up"
+		userMsg = "CRDB rejected restructure"
 	}
 	if c := strings.TrimSpace(hdr.ErrorCode); c != "" {
 		userMsg = fmt.Sprintf("%s (%s)", userMsg, c)
@@ -113,7 +113,7 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 	}
 	hash := sha256.Sum256([]byte(requestID + debitLast4 + cfg.PartnerID + cfg.HashingSalt))
 	checksum := hex.EncodeToString(hash[:])
-	logChecksumDebug("TopupMandate", requestID, debitLast4)
+	logChecksumDebug("RestructureMandate", requestID, debitLast4)
 
 	body, _ := json.Marshal(crdbMandatePayload{
 		PartnerId:         cfg.PartnerID,
@@ -159,14 +159,14 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 	started := time.Now()
 	status, raw, err := send(token)
 	if err == nil && status == http.StatusUnauthorized {
-		fmt.Println("[CRDB AUTH ERROR] Top-up received 401 - invalidating cached token and retrying once")
+		fmt.Println("[CRDB AUTH ERROR] Restructure received 401 - invalidating cached token and retrying once")
 		h.TokenManager.Invalidate()
 		if token, err = h.TokenManager.GetToken(); err != nil {
 			return 0, "failed to refresh CRDB token", err
 		}
 		status, raw, err = send(token)
 	}
-	fmt.Printf("[CRDB TOPUP] RequestId=%s status=%d duration=%v err=%v\n", requestID, status, time.Since(started), err)
+	fmt.Printf("[CRDB RESTRUCTURE] RequestId=%s status=%d duration=%v err=%v\n", requestID, status, time.Since(started), err)
 	if err != nil {
 		return 0, "CRDB unreachable", err
 	}
@@ -197,10 +197,10 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 	return status, "", nil
 }
 
-// TopupMandate reschedules an Active mandate: CRDB is called with the original request id, then the
+// RestructureMandate reschedules an Active mandate: CRDB is called with the original request id, then the
 // old row is closed ('Completed') and a new Active row with the same request_id replaces it.
-func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
-	var req TopupMandateRequest
+func (h *MandatesHandler) RestructureMandate(w http.ResponseWriter, r *http.Request) {
+	var req RestructureMandateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid payload", http.StatusBadRequest)
 		return
@@ -237,12 +237,12 @@ func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "mandate not found", http.StatusNotFound)
 			return
 		}
-		fmt.Printf("[TOPUP] mandate lookup failed id=%d err=%v\n", req.MandateID, err)
+		fmt.Printf("[RESTRUCTURE] mandate lookup failed id=%d err=%v\n", req.MandateID, err)
 		http.Error(w, "request could not be processed", http.StatusInternalServerError)
 		return
 	}
 	if status != "Active" {
-		http.Error(w, "only Active mandates can be topped up", http.StatusConflict)
+		http.Error(w, "only Active mandates can be restructured", http.StatusConflict)
 		return
 	}
 
@@ -263,11 +263,11 @@ func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, busy := topupInFlight.LoadOrStore(requestID, true); busy {
-		http.Error(w, "a top-up for this mandate is already in progress", http.StatusConflict)
+	if _, busy := restructureInFlight.LoadOrStore(requestID, true); busy {
+		http.Error(w, "a restructure for this mandate is already in progress", http.StatusConflict)
 		return
 	}
-	defer topupInFlight.Delete(requestID)
+	defer restructureInFlight.Delete(requestID)
 
 	crdbStatus, msg, err := h.postMandateToCRDB(requestID, create)
 	if err != nil {
@@ -279,15 +279,15 @@ func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newID, err := h.applyTopup(req.MandateID, requestID, create, userID, crdbRef)
+	newID, err := h.applyRestructure(req.MandateID, requestID, create, userID, crdbRef)
 	if err != nil {
 		// CRDB already accepted the new schedule; local state must be reconciled by hand.
-		fmt.Printf("[TOPUP CRITICAL] CRDB accepted top-up but local update failed: mandate_id=%d request_id=%s err=%v payload=%+v\n",
+		fmt.Printf("[RESTRUCTURE CRITICAL] CRDB accepted restructure but local update failed: mandate_id=%d request_id=%s err=%v payload=%+v\n",
 			req.MandateID, requestID, err, create)
-		http.Error(w, "CRDB accepted the top-up but the local update failed; contact an administrator to reconcile request "+requestID, http.StatusInternalServerError)
+		http.Error(w, "CRDB accepted the restructure but the local update failed; contact an administrator to reconcile request "+requestID, http.StatusInternalServerError)
 		return
 	}
-	fmt.Printf("[TOPUP] success request_id=%s old_mandate_id=%d new_mandate_id=%d\n", requestID, req.MandateID, newID)
+	fmt.Printf("[RESTRUCTURE] success request_id=%s old_mandate_id=%d new_mandate_id=%d\n", requestID, req.MandateID, newID)
 
 	if h.AuditLogger != nil {
 		old := map[string]any{
@@ -300,7 +300,7 @@ func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
 			"frequency_type":     oldFreqType.String,
 			"bill_details":       bill.String,
 		}
-		_ = h.AuditLogger.LogActionJSON(userID, "TOPUP_MANDATE", "mandates", int(newID), old, req, GetIPAddress(r))
+		_ = h.AuditLogger.LogActionJSON(userID, "RESTRUCTURE_MANDATE", "mandates", int(newID), old, req, GetIPAddress(r))
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -313,8 +313,8 @@ func (h *MandatesHandler) TopupMandate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// applyTopup closes the old row and inserts the replacement in one transaction.
-func (h *MandatesHandler) applyTopup(oldID int, requestID string, req CreateMandateRequest, userID int, crdbRef sql.NullInt64) (int64, error) {
+// applyRestructure closes the old row and inserts the replacement in one transaction.
+func (h *MandatesHandler) applyRestructure(oldID int, requestID string, req CreateMandateRequest, userID int, crdbRef sql.NullInt64) (int64, error) {
 	tx, err := h.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -334,7 +334,7 @@ func (h *MandatesHandler) applyTopup(oldID int, requestID string, req CreateMand
 			customer_id, total_amount, installment_amount,
 			start_date, end_date, frequency, frequency_type,
 			bill_details, status, created_by, created_at, request_id,
-			crdb_reference, topped_up_from_id
+			crdb_reference, restructured_from_id
 		) VALUES (?,?,?,?,?,?,?,?,'Active',?,NOW(),?,?,?)`,
 		req.CustomerID,
 		req.TotalAmount,

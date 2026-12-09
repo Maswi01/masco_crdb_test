@@ -57,7 +57,7 @@ func TestLookupMandateStatuses_Validation(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, post(`{"request_ids":["abcdef12-3456"]}`).Code)
 }
 
-func TestTopupMandate_OnlyActiveMandatesAreAccepted(t *testing.T) {
+func TestRestructureMandate_OnlyActiveMandatesAreAccepted(t *testing.T) {
 	db, mock, _ := sqlmock.New()
 	defer db.Close()
 	mock.ExpectQuery("SELECT customer_id FROM mandates").WithArgs(44).WillReturnRows(sqlmock.NewRows([]string{"c"}).AddRow(10))
@@ -70,14 +70,14 @@ func TestTopupMandate_OnlyActiveMandatesAreAccepted(t *testing.T) {
 	// A nil TokenManager would panic if the handler ever reached the CRDB call.
 	h := &MandatesHandler{DB: db}
 	body, _ := json.Marshal(map[string]any{"mandateId": 44})
-	req := ctxWith(httptest.NewRequest(http.MethodPost, "/api/mandates/topup", bytes.NewReader(body)), 5, "mandates.topup")
+	req := ctxWith(httptest.NewRequest(http.MethodPost, "/api/mandates/restructure", bytes.NewReader(body)), 5, "mandates.restructure")
 	w := httptest.NewRecorder()
-	h.TopupMandate(w, req)
+	h.RestructureMandate(w, req)
 	assert.Equal(t, http.StatusConflict, w.Code)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestTopupMandate_OutOfBranchMandateIsRejected(t *testing.T) {
+func TestRestructureMandate_OutOfBranchMandateIsRejected(t *testing.T) {
 	db, mock, _ := sqlmock.New()
 	defer db.Close()
 	mock.ExpectQuery("SELECT customer_id FROM mandates").WithArgs(44).WillReturnRows(sqlmock.NewRows([]string{"c"}).AddRow(10))
@@ -86,14 +86,14 @@ func TestTopupMandate_OutOfBranchMandateIsRejected(t *testing.T) {
 
 	h := &MandatesHandler{DB: db}
 	body, _ := json.Marshal(map[string]any{"mandateId": 44})
-	req := ctxWith(httptest.NewRequest(http.MethodPost, "/api/mandates/topup", bytes.NewReader(body)), 5, "mandates.topup")
+	req := ctxWith(httptest.NewRequest(http.MethodPost, "/api/mandates/restructure", bytes.NewReader(body)), 5, "mandates.restructure")
 	w := httptest.NewRecorder()
-	h.TopupMandate(w, req)
+	h.RestructureMandate(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestApplyTopup_ClosesOldRowAndInsertsReplacement(t *testing.T) {
+func TestApplyRestructure_ClosesOldRowAndInsertsReplacement(t *testing.T) {
 	create := CreateMandateRequest{CustomerID: 10, TotalAmount: 500, InstallmentAmount: 50, StartDate: "01-02-2026", EndDate: "01-12-2026", Frequency: 1, FrequencyType: "MONTHLY"}
 
 	t.Run("success", func(t *testing.T) {
@@ -104,7 +104,7 @@ func TestApplyTopup_ClosesOldRowAndInsertsReplacement(t *testing.T) {
 		mock.ExpectExec("INSERT INTO mandates").WillReturnResult(sqlmock.NewResult(45, 1))
 		mock.ExpectCommit()
 		h := &MandatesHandler{DB: db}
-		id, err := h.applyTopup(44, "req-1", create, 5, sql.NullInt64{Int64: 7, Valid: true})
+		id, err := h.applyRestructure(44, "req-1", create, 5, sql.NullInt64{Int64: 7, Valid: true})
 		require.NoError(t, err)
 		assert.Equal(t, int64(45), id)
 		assert.NoError(t, mock.ExpectationsWereMet())
@@ -117,7 +117,7 @@ func TestApplyTopup_ClosesOldRowAndInsertsReplacement(t *testing.T) {
 		mock.ExpectExec("UPDATE mandates SET status = 'Completed'").WithArgs(44).WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectRollback()
 		h := &MandatesHandler{DB: db}
-		_, err := h.applyTopup(44, "req-1", create, 5, sql.NullInt64{})
+		_, err := h.applyRestructure(44, "req-1", create, 5, sql.NullInt64{})
 		assert.Error(t, err)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})

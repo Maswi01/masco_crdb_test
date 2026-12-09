@@ -23,7 +23,7 @@ var seedPermissions = []seedPermission{
 	{"Restart Services", "system", "restart", "Restart backend and IPsec services", []string{"System Admin"}},
 	{"Configure System", "system", "config", "Modify IPsec tunnel configuration and secrets", []string{"System Admin"}},
 	{"Manage Branches", "branches", "manage", "Create and modify branches", []string{"System Admin", "Director"}},
-	{"Top-up Mandate", "mandates", "topup", "Top-up (reschedule) an active mandate", []string{"System Admin", "Director"}},
+	{"Restructure Mandate", "mandates", "restructure", "Restructure an active mandate", []string{"System Admin", "Director"}},
 	{"Mandate Status Lookup", "mandates", "status", "Query mandate status from CRDB", []string{"System Admin", "Director", "Operator"}},
 }
 

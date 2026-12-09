@@ -9,7 +9,7 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
   const canViewCustomers = hasAnyPermission(['customers.read', 'customers.create', 'customers.update']);
   const canRequestDebit = hasPermission('mandates.create');
   const canLiquidateMandate = hasPermission('mandates.liquidate');
-  const canTopupMandate = hasPermission('mandates.topup');
+  const canRestructureMandate = hasPermission('mandates.restructure');
   const canLookupMandateStatus = hasPermission('mandates.status');
   const canViewReports = hasPermission('reports.read');
   const canManageUsers = hasPermission('users.manage');
@@ -106,15 +106,15 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
             <FileText className="w-4 h-4" /> Liquidate Mandate
           </button>
         )}
-        {canTopupMandate && (
+        {canRestructureMandate && (
           <button
-            id="nav_topup"
-            name="nav_topup"
+            id="nav_restructure"
+            name="nav_restructure"
             type="button"
-            onClick={() => setCurrentPage('topup')}
-            className={itemClasses('topup')}
+            onClick={() => setCurrentPage('restructure')}
+            className={itemClasses('restructure')}
           >
-            <CreditCard className="w-4 h-4" /> Top-up Mandate
+            <CreditCard className="w-4 h-4" /> Restructure Mandate
           </button>
         )}
         {canLookupMandateStatus && (
@@ -389,18 +389,18 @@ export function Sidebar({ currentPage, setCurrentPage, onLogout, sidebarOpen, se
                   <FileText className="w-4 h-4" /> Liquidate Mandate
                 </button>
               )}
-              {canTopupMandate && (
+              {canRestructureMandate && (
                 <button
-                  id="nav_topup_mobile"
-                  name="nav_topup_mobile"
+                  id="nav_restructure_mobile"
+                  name="nav_restructure_mobile"
                   type="button"
                   onClick={() => {
-                    setCurrentPage('topup');
+                    setCurrentPage('restructure');
                     setSidebarOpen(false);
                   }}
-                  className={itemClasses('topup')}
+                  className={itemClasses('restructure')}
                 >
-                  <CreditCard className="w-4 h-4" /> Top-up Mandate
+                  <CreditCard className="w-4 h-4" /> Restructure Mandate
                 </button>
               )}
               {canLookupMandateStatus && (

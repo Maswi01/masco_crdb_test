@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, RefreshCw } from 'lucide-react';
 import Swal from 'sweetalert2';
-import { fetchMandates, topupMandate, formatApiErrorMessage } from '../api';
+import { fetchMandates, restructureMandate, formatApiErrorMessage } from '../api';
 import { useApp } from '../context/AppContext';
 
 const toDateInput = (v) => (v ? String(v).slice(0, 10) : '');
@@ -10,7 +10,7 @@ const toCrdbDate = (iso) => {
   return yyyy && mm && dd ? `${dd}-${mm}-${yyyy}` : iso;
 };
 
-export function TopupMandate() {
+export function RestructureMandate() {
   const { authToken } = useApp();
   const [mandates, setMandates] = useState([]);
   const [search, setSearch] = useState('');
@@ -24,7 +24,7 @@ export function TopupMandate() {
       setMandates(data || []);
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.error('Failed to load mandates for top-up', err);
+      console.error('Failed to load mandates for restructure', err);
     }
   };
 
@@ -68,16 +68,16 @@ export function TopupMandate() {
     }
     const confirmation = await Swal.fire({
       icon: 'warning',
-      title: 'Confirm top-up',
-      html: `<p class="text-sm">The active mandate for <strong>${selected.customer_name || ''}</strong> will be rescheduled with the new amounts and dates under the <strong>same request ID</strong>. The current mandate record will be marked Completed and kept as history.</p>`,
+      title: 'Confirm restructure',
+      html: `<p class="text-sm">The active mandate for <strong>${selected.customer_name || ''}</strong> will be restructured with the new amounts and dates. The current mandate record will be marked Completed and kept as history.</p>`,
       showCancelButton: true,
-      confirmButtonText: 'Yes, top up',
+      confirmButtonText: 'Yes, restructure',
     });
     if (!confirmation.isConfirmed) return;
 
     setSubmitting(true);
     try {
-      await topupMandate({
+      await restructureMandate({
         mandateId: selected.id,
         phoneNumber,
         debitAccount,
@@ -89,14 +89,14 @@ export function TopupMandate() {
         frequencyType: frequencyType.toUpperCase(),
         billDetails: form.billDetails,
       }, authToken);
-      await Swal.fire({ icon: 'success', title: 'Mandate topped up', text: 'The mandate has been rescheduled.' });
+      await Swal.fire({ icon: 'success', title: 'Mandate restructured', text: 'The mandate has been restructured.' });
       setSelected(null);
       setForm(null);
       load();
     } catch (err) {
       // eslint-disable-next-line no-console
-      console.error('Failed to top up mandate', err);
-      Swal.fire({ icon: 'error', title: 'Top-up failed', text: formatApiErrorMessage(err, 'Failed to top up mandate. Please try again.') });
+      console.error('Failed to restructure mandate', err);
+      Swal.fire({ icon: 'error', title: 'Restructure failed', text: formatApiErrorMessage(err, 'Failed to restructure mandate. Please try again.') });
     } finally {
       setSubmitting(false);
     }
@@ -108,14 +108,14 @@ export function TopupMandate() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold text-gray-800 dark:text-gray-100">Top-up Mandate</h1>
+        <h1 className="text-3xl font-bold text-gray-800 dark:text-gray-100">Restructure Mandate</h1>
         <button type="button" onClick={load} className="inline-flex items-center gap-2 px-3 py-2 text-sm border rounded-lg">
           <RefreshCw className="w-4 h-4" /> Refresh
         </button>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400 max-w-3xl">
-        Reschedule an active mandate with new amounts and dates without liquidating it. The request ID is kept; the
-        previous mandate record is marked Completed and a new Active record replaces it.
+        Restructure an active mandate with new amounts and dates without liquidating it. The previous mandate record
+        is marked Completed and kept as history.
       </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
@@ -123,14 +123,14 @@ export function TopupMandate() {
           <div className="relative">
             <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400"><Search className="w-4 h-4" /></span>
             <input
-              id="topup_search"
-              name="topup_search"
+              id="restructure_search"
+              name="restructure_search"
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               autoComplete="off"
               className="w-full pl-9 pr-3 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-700"
-              placeholder="Search by customer, check number or request ID"
+              placeholder="Search by customer, check number or branch"
             />
           </div>
           <div className="border rounded-lg dark:border-gray-700 max-h-105 overflow-y-auto bg-white dark:bg-gray-900 divide-y dark:divide-gray-800">
@@ -155,7 +155,7 @@ export function TopupMandate() {
         <div className="lg:col-span-2">
           {!selected || !form ? (
             <div className="border-2 border-dashed rounded-lg p-10 text-center text-sm text-gray-500 dark:border-gray-700">
-              Select an active mandate to top up.
+              Select an active mandate to restructure.
             </div>
           ) : (
             <div className="bg-white dark:bg-gray-900 rounded-lg shadow p-4 space-y-4">
@@ -165,44 +165,44 @@ export function TopupMandate() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className={labelClass} htmlFor="topup_total">New total amount</label>
-                  <input id="topup_total" name="totalAmount" type="number" min="0" step="0.01" value={form.totalAmount} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_total">New total amount</label>
+                  <input id="restructure_total" name="totalAmount" type="number" min="0" step="0.01" value={form.totalAmount} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_installment">New installment amount</label>
-                  <input id="topup_installment" name="installmentAmount" type="number" min="0" step="0.01" value={form.installmentAmount} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_installment">New installment amount</label>
+                  <input id="restructure_installment" name="installmentAmount" type="number" min="0" step="0.01" value={form.installmentAmount} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_start">Start date</label>
-                  <input id="topup_start" name="startDate" type="date" value={form.startDate} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_start">Start date</label>
+                  <input id="restructure_start" name="startDate" type="date" value={form.startDate} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_end">End date</label>
-                  <input id="topup_end" name="endDate" type="date" value={form.endDate} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_end">End date</label>
+                  <input id="restructure_end" name="endDate" type="date" value={form.endDate} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_frequency">Frequency</label>
-                  <input id="topup_frequency" name="frequency" type="number" min="1" value={form.frequency} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_frequency">Frequency</label>
+                  <input id="restructure_frequency" name="frequency" type="number" min="1" value={form.frequency} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_frequency_type">Frequency type</label>
-                  <select id="topup_frequency_type" name="frequencyType" value={form.frequencyType} onChange={change} className={inputClass}>
+                  <label className={labelClass} htmlFor="restructure_frequency_type">Frequency type</label>
+                  <select id="restructure_frequency_type" name="frequencyType" value={form.frequencyType} onChange={change} className={inputClass}>
                     <option value="daily">Daily</option>
                     <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>
                   </select>
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_account">Debit account</label>
-                  <input id="topup_account" name="debitAccount" type="text" value={form.debitAccount} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_account">Debit account</label>
+                  <input id="restructure_account" name="debitAccount" type="text" value={form.debitAccount} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="topup_phone">Phone number</label>
-                  <input id="topup_phone" name="phoneNumber" type="text" value={form.phoneNumber} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_phone">Phone number</label>
+                  <input id="restructure_phone" name="phoneNumber" type="text" value={form.phoneNumber} onChange={change} className={inputClass} />
                 </div>
                 <div className="md:col-span-2">
-                  <label className={labelClass} htmlFor="topup_bill">Bill details</label>
-                  <input id="topup_bill" name="billDetails" type="text" maxLength={255} value={form.billDetails} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_bill">Bill details</label>
+                  <input id="restructure_bill" name="billDetails" type="text" maxLength={255} value={form.billDetails} onChange={change} className={inputClass} />
                 </div>
               </div>
               <div className="flex justify-end">
@@ -212,7 +212,7 @@ export function TopupMandate() {
                   disabled={submitting}
                   className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold disabled:opacity-60"
                 >
-                  {submitting ? 'Submitting...' : 'Submit top-up'}
+                  {submitting ? 'Submitting...' : 'Submit restructure'}
                 </button>
               </div>
             </div>

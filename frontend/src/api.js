@@ -256,8 +256,8 @@ export async function liquidateMandate(payload, authToken) {
   return handleResponse(res);
 }
 
-export async function topupMandate(payload, authToken) {
-  const res = await fetch(`${API_BASE_URL}/api/mandates/topup`, {
+export async function restructureMandate(payload, authToken) {
+  const res = await fetch(`${API_BASE_URL}/api/mandates/restructure`, {
     method: 'POST',
     headers: getAuthHeaders(authToken),
     body: JSON.stringify(payload),

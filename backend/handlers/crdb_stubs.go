@@ -15,7 +15,6 @@ type crdbConfig struct {
 	PartnerID             string
 	HashingSalt           string
 	SimbankingEP          string
-	AuthToken             string
 	TimeoutSeconds        int
 	AccountBasicDetailsEP string
 	MandateStatusEP       string
@@ -51,7 +50,6 @@ func loadCRDBConfig() crdbConfig {
 		PartnerID:             normalizeCRDBValue(os.Getenv("CRDB_PARTNER_ID")),
 		HashingSalt:           normalizeCRDBValue(os.Getenv("CRDB_HASHING_SALT")),
 		SimbankingEP:          normalizeCRDBValue(os.Getenv("SIMBANKING_EP")),
-		AuthToken:             os.Getenv("CRDB_AUTH_TOKEN"),
 		TimeoutSeconds:        crdbTimeoutSec,
 		AccountBasicDetailsEP: normalizeCRDBValue(os.Getenv("CRDB_ACCOUNT_DETAILS_EP")),
 		MandateStatusEP:       normalizeCRDBValue(os.Getenv("CRDB_MANDATE_STATUS_EP")),

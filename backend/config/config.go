@@ -16,7 +16,6 @@ type Config struct {
 	PartnerID    string
 	HashingSalt  string
 	SimbankingEP string
-	AuthToken    string
 	ListenAddr   string
 	AllowedCORS  string
 
@@ -37,7 +36,6 @@ func LoadConfig() Config {
 		PartnerID:    getEnv("CRDB_PARTNER_ID"),
 		HashingSalt:  getEnv("CRDB_HASHING_SALT"),
 		SimbankingEP: getEnv("SIMBANKING_EP"),
-		AuthToken:    getEnv("CRDB_AUTH_TOKEN"),
 		ListenAddr:   getEnvDefault("LISTEN_ADDR", "127.0.0.1:8080"),
 		AllowedCORS:  getEnv("CORS_ALLOWED_ORIGINS"),
 

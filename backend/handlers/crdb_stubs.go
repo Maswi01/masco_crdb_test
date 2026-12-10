@@ -19,6 +19,23 @@ type crdbConfig struct {
 	TimeoutSeconds        int
 	AccountBasicDetailsEP string
 	MandateStatusEP       string
+	Channel               string
+	AppID                 string
+	AppVersion            string
+}
+
+// setChannelHeaders adds the partner identification headers CRDB expects on every call.
+func (c crdbConfig) setChannelHeaders(h http.Header) {
+	h.Set("Channel", c.Channel)
+	h.Set("AppId", c.AppID)
+	h.Set("AppVersion", c.AppVersion)
+}
+
+func envOrDefault(key, fallback string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func loadCRDBConfig() crdbConfig {
@@ -38,6 +55,9 @@ func loadCRDBConfig() crdbConfig {
 		TimeoutSeconds:        crdbTimeoutSec,
 		AccountBasicDetailsEP: normalizeCRDBValue(os.Getenv("CRDB_ACCOUNT_DETAILS_EP")),
 		MandateStatusEP:       normalizeCRDBValue(os.Getenv("CRDB_MANDATE_STATUS_EP")),
+		Channel:               envOrDefault("CRDB_CHANNEL", "MASCO"),
+		AppID:                 envOrDefault("CRDB_APP_ID", "MASCO"),
+		AppVersion:            envOrDefault("CRDB_APP_VERSION", "1.0.0"),
 	}
 }
 

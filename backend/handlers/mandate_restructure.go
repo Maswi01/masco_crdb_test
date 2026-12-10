@@ -139,9 +139,7 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 		httpReq.Header.Set("Accept", "application/json")
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 		httpReq.Header.Set("RequestId", requestID)
-		httpReq.Header.Set("AppVersion", "1.0.0")
-		httpReq.Header.Set("AppId", "MASCO")
-		httpReq.Header.Set("Channel", "MASCO")
+		cfg.setChannelHeaders(httpReq.Header)
 		httpReq.Close = true
 		resp, err := client.Do(httpReq)
 		if err != nil {
@@ -172,8 +170,8 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 	}
 
 	curl := fmt.Sprintf(
-		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: 1.0.0' \\\n  -H 'AppId: MASCO' \\\n  -H 'Channel: MASCO' \\\n  -d '%s'",
-		cfg.SimbankingEP, token, requestID, string(body))
+		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: %s' \\\n  -H 'AppId: %s' \\\n  -H 'Channel: %s' \\\n  -d '%s'",
+		cfg.SimbankingEP, token, requestID, cfg.AppVersion, cfg.AppID, cfg.Channel, string(body))
 	appendCrdbCallLog(crdbCallLog{
 		Time:        time.Now(),
 		URL:         cfg.SimbankingEP,

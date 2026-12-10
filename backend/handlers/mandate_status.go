@@ -239,9 +239,7 @@ func (h *MandatesHandler) lookupOneMandateStatus(cfg crdbConfig, res *MandateSta
 		httpReq.Header.Set("Accept", "application/json")
 		httpReq.Header.Set("Authorization", "Bearer "+token)
 		httpReq.Header.Set("RequestId", requestID)
-		httpReq.Header.Set("Channel", "MASCO")
-		httpReq.Header.Set("AppId", "MASCO")
-		httpReq.Header.Set("AppVersion", "1.0.0")
+		cfg.setChannelHeaders(httpReq.Header)
 
 		resp, err := client.Do(httpReq)
 		if err != nil {
@@ -260,8 +258,8 @@ func (h *MandatesHandler) lookupOneMandateStatus(cfg crdbConfig, res *MandateSta
 	}
 	res.HTTPStatus = status
 
-	curl := fmt.Sprintf("curl -X GET \"%s\" \\\n  -H \"Accept: application/json\" \\\n  -H \"Authorization: Bearer %s\" \\\n  -H \"RequestId: %s\" \\\n  -H \"Channel: MASCO\" \\\n  -H \"AppId: MASCO\" \\\n  -H \"AppVersion: 1.0.0\"",
-		url, token, requestID)
+	curl := fmt.Sprintf("curl -X GET \"%s\" \\\n  -H \"Accept: application/json\" \\\n  -H \"Authorization: Bearer %s\" \\\n  -H \"RequestId: %s\" \\\n  -H \"Channel: %s\" \\\n  -H \"AppId: %s\" \\\n  -H \"AppVersion: %s\"",
+		url, token, requestID, cfg.Channel, cfg.AppID, cfg.AppVersion)
 	code, logMsg, userMsg := parseCRDBFailure(raw, status)
 	errMsg := ""
 	if status != http.StatusOK {

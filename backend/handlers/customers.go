@@ -464,9 +464,7 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("RequestId", requestID)
-	req.Header.Set("Channel", "MASCO")
-	req.Header.Set("AppId", "MASCO")
-	req.Header.Set("AppVersion", "1.0.0")
+	cfg.setChannelHeaders(req.Header)
 
 	client := newCRDBHTTPClient(cfg.TimeoutSeconds)
 	resp, err := client.Do(req)
@@ -487,9 +485,9 @@ func (h *CustomersHandler) GetAccountBasicDetails(w http.ResponseWriter, r *http
   -H "Accept: application/json" \
   -H "Authorization: Bearer %s" \
   -H "RequestId: %s" \
-	  -H "Channel: MASCO" \
-	  -H "AppId: MASCO" \
-  -H "AppVersion: 1.0.0"`, url, token, requestID)
+	  -H "Channel: %s" \
+	  -H "AppId: %s" \
+  -H "AppVersion: %s"`, url, token, requestID, cfg.Channel, cfg.AppID, cfg.AppVersion)
 
 	// Log to crdb_requests_logs
 	_, _ = h.DB.Exec(`

@@ -444,9 +444,7 @@ func (h *MandatesHandler) CreateMandate(w http.ResponseWriter, r *http.Request) 
 	httpReq.Header.Set("Accept", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("RequestId", requestID)
-	httpReq.Header.Set("AppVersion", "1.0.0")
-	httpReq.Header.Set("AppId", "MASCO")
-	httpReq.Header.Set("Channel", "MASCO")
+	cfg.setChannelHeaders(httpReq.Header)
 	httpReq.Close = true
 
 	// Log request details for debugging (the token is never logged)
@@ -505,10 +503,13 @@ func (h *MandatesHandler) CreateMandate(w http.ResponseWriter, r *http.Request) 
 
 	// Build curl command for frontend display (multiline for readability)
 	curlCmd := fmt.Sprintf(
-		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: 1.0.0' \\\n  -H 'AppId: MASCO' \\\n  -H 'Channel: MASCO' \\\n  -d '%s'",
+		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: %s' \\\n  -H 'AppId: %s' \\\n  -H 'Channel: %s' \\\n  -d '%s'",
 		cfg.SimbankingEP,
 		token,
 		requestID,
+		cfg.AppVersion,
+		cfg.AppID,
+		cfg.Channel,
 		string(body),
 	)
 	appendCrdbCallLog(crdbCallLog{
@@ -792,9 +793,7 @@ func (h *MandatesHandler) LiquidateMandate(w http.ResponseWriter, r *http.Reques
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("RequestId", requestID)
-	httpReq.Header.Set("AppVersion", "1.0.0")
-	httpReq.Header.Set("AppId", "MASCO")
-	httpReq.Header.Set("Channel", "MASCO")
+	cfg.setChannelHeaders(httpReq.Header)
 
 	// Use configurable timeout for CRDB gateway (default 120s)
 	client := newCRDBHTTPClient(cfg.TimeoutSeconds)
@@ -810,10 +809,13 @@ func (h *MandatesHandler) LiquidateMandate(w http.ResponseWriter, r *http.Reques
 
 	// Build curl command for frontend display (multiline for readability)
 	curlCmd := fmt.Sprintf(
-		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: 1.0.0' \\\n  -H 'AppId: MASCO' \\\n  -H 'Channel: MASCO' \\\n  -d '%s'",
+		"curl -X POST '%s' \\\n  -H 'Content-Type: application/json' \\\n  -H 'Accept: application/json' \\\n  -H 'Authorization: Bearer %s' \\\n  -H 'RequestId: %s' \\\n  -H 'AppVersion: %s' \\\n  -H 'AppId: %s' \\\n  -H 'Channel: %s' \\\n  -d '%s'",
 		cfg.SimbankingEP,
 		token,
 		requestID,
+		cfg.AppVersion,
+		cfg.AppID,
+		cfg.Channel,
 		string(body),
 	)
 	appendCrdbCallLog(crdbCallLog{

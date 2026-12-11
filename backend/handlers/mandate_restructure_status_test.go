@@ -100,11 +100,13 @@ func TestApplyRestructure_ClosesOldRowAndInsertsReplacement(t *testing.T) {
 		db, mock, _ := sqlmock.New()
 		defer db.Close()
 		mock.ExpectBegin()
-		mock.ExpectExec("UPDATE mandates SET status = 'Completed'").WithArgs(44).WillReturnResult(sqlmock.NewResult(0, 1))
-		mock.ExpectExec("INSERT INTO mandates").WillReturnResult(sqlmock.NewResult(45, 1))
+		mock.ExpectExec("UPDATE mandates SET status = 'Cancelled'").WithArgs(44).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec("INSERT INTO mandates .*'Waiting Approval'").
+			WithArgs(10, 500.0, 50.0, sqlmock.AnyArg(), sqlmock.AnyArg(), 1, "monthly", "", 5, "req-new", int64(7), 44).
+			WillReturnResult(sqlmock.NewResult(45, 1))
 		mock.ExpectCommit()
 		h := &MandatesHandler{DB: db}
-		id, err := h.applyRestructure(44, "req-1", create, 5, sql.NullInt64{Int64: 7, Valid: true})
+		id, err := h.applyRestructure(44, "req-new", create, 5, sql.NullInt64{Int64: 7, Valid: true})
 		require.NoError(t, err)
 		assert.Equal(t, int64(45), id)
 		assert.NoError(t, mock.ExpectationsWereMet())
@@ -114,11 +116,21 @@ func TestApplyRestructure_ClosesOldRowAndInsertsReplacement(t *testing.T) {
 		db, mock, _ := sqlmock.New()
 		defer db.Close()
 		mock.ExpectBegin()
-		mock.ExpectExec("UPDATE mandates SET status = 'Completed'").WithArgs(44).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec("UPDATE mandates SET status = 'Cancelled'").WithArgs(44).WillReturnResult(sqlmock.NewResult(0, 0))
 		mock.ExpectRollback()
 		h := &MandatesHandler{DB: db}
-		_, err := h.applyRestructure(44, "req-1", create, 5, sql.NullInt64{})
+		_, err := h.applyRestructure(44, "req-new", create, 5, sql.NullInt64{})
 		assert.Error(t, err)
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
+}
+
+func TestParseRestructureSuccess(t *testing.T) {
+	raw := `{"ResponseBody":{"Reference":10942,"RequestId":"08932c7a-1e8b-468f-bea3-e5de9d7b0dba"},"ResponseHeader":{"RequestId":"1aede94b-bc88-4846-aef8-1c77c1cbc209","StatusCode":1000,"StatusDesc":"OK","StatusMessage":"Success"}}`
+	got := parseRestructureSuccess([]byte(raw))
+	assert.Equal(t, "08932c7a-1e8b-468f-bea3-e5de9d7b0dba", got.RequestID)
+	assert.Equal(t, sql.NullInt64{Int64: 10942, Valid: true}, got.Reference)
+
+	assert.Equal(t, "", parseRestructureSuccess([]byte(`{"ResponseHeader":{"RequestId":"old"}}`)).RequestID)
+	assert.Equal(t, "", parseRestructureSuccess([]byte(`not json`)).RequestID)
 }

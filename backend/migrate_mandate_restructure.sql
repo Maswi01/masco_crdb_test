@@ -1,6 +1,7 @@
 -- Mandate restructure support (single migration for fresh installs and for databases that already ran the
--- earlier "top-up" migration). A restructure supersedes the Active mandate: the old row becomes 'Completed' and
--- a new Active row reusing the same request_id is inserted (restructured_from_id links the chain).
+-- earlier "top-up" migration). A restructure supersedes the Active mandate: the old row becomes 'Cancelled' and
+-- a new 'Waiting Approval' row under the new request_id CRDB issued is inserted and becomes Active once the customer
+-- approves (restructured_from_id links the chain).
 -- request_id is therefore no longer globally unique; uniqueness is enforced for Active rows only.
 -- Safe to re-run. Take a backup first. Audit log history is left untouched.
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Search, RefreshCw } from 'lucide-react';
+import { Search, RefreshCw, User, CalendarDays, Wallet, Repeat, ArrowRight } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { fetchMandates, restructureMandate, formatApiErrorMessage } from '../api';
 import { useApp } from '../context/AppContext';
@@ -9,6 +9,50 @@ const toCrdbDate = (iso) => {
   const [yyyy, mm, dd] = (iso || '').split('-');
   return yyyy && mm && dd ? `${dd}-${mm}-${yyyy}` : iso;
 };
+const formatAmountInput = (v) => String(v).replace(/[^0-9]/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+const formatMoney = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-';
+};
+
+const emptyForm = (m) => ({
+  totalAmount: '',
+  installmentAmount: '',
+  startDate: '',
+  endDate: '',
+  frequency: '1',
+  frequencyType: 'monthly',
+  billDetails: 'Loan repayment via CRDB Direct Debit',
+  phoneNumber: m.phone_number || '',
+  debitAccount: m.account_number || '',
+});
+
+function Detail({ icon: Icon, label, value }) {
+  return (
+    <div className="flex items-start gap-3 rounded-lg bg-white/70 dark:bg-gray-800/60 p-3">
+      <Icon className="w-5 h-5 mt-0.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
+      <div className="min-w-0">
+        <div className="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">{label}</div>
+        <div className="text-base font-semibold text-gray-900 dark:text-gray-100 wrap-break-word">{value}</div>
+      </div>
+    </div>
+  );
+}
+
+function ReviewRow({ label, current, next }) {
+  return (
+    <div className="rounded-lg border dark:border-gray-700 p-3">
+      <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">{label}</div>
+      {current !== undefined && (
+        <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
+          <span className="line-through">{current}</span>
+          <ArrowRight className="w-4 h-4" />
+        </div>
+      )}
+      <div className="font-semibold text-gray-900 dark:text-gray-100 wrap-break-word">{next}</div>
+    </div>
+  );
+}
 
 export function RestructureMandate() {
   const { authToken } = useApp();
@@ -16,6 +60,7 @@ export function RestructureMandate() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
   const [form, setForm] = useState(null);
+  const [step, setStep] = useState('form'); // 'form' | 'review'
   const [submitting, setSubmitting] = useState(false);
 
   const load = async () => {
@@ -45,65 +90,103 @@ export function RestructureMandate() {
 
   const select = (m) => {
     setSelected(m);
-    setForm({
-      totalAmount: String(m.total_amount ?? ''),
-      installmentAmount: String(m.installment_amount ?? ''),
-      startDate: toDateInput(m.start_date),
-      endDate: toDateInput(m.end_date),
-      frequency: String(m.frequency ?? '1'),
-      frequencyType: (m.frequency_type || 'monthly').toLowerCase(),
-      billDetails: 'Loan repayment via CRDB Direct Debit',
-      phoneNumber: m.phone_number || '',
-      debitAccount: m.account_number || '',
-    });
+    setForm(emptyForm(m));
+    setStep('form');
   };
 
-  const change = (e) => setForm({ ...form, [e.target.name]: e.target.value });
+  const change = (e) => {
+    const { name, value } = e.target;
+    setForm({ ...form, [name]: name === 'totalAmount' || name === 'installmentAmount' ? formatAmountInput(value) : value });
+  };
 
-  const submit = async () => {
-    const { totalAmount, installmentAmount, startDate, endDate, frequency, frequencyType, phoneNumber, debitAccount } = form;
-    if (!totalAmount || !installmentAmount || !startDate || !endDate || !frequency || !frequencyType || !phoneNumber || !debitAccount) {
+  const toNumber = (v) => Number(String(v).replace(/,/g, ''));
+
+  const next = () => {
+    const { totalAmount, installmentAmount, startDate, endDate, frequency, frequencyType } = form;
+    if (!totalAmount || !installmentAmount || !startDate || !endDate || !frequency || !frequencyType) {
       Swal.fire({ icon: 'warning', title: 'Missing fields', text: 'Please fill in all required fields.' });
       return;
     }
-    const confirmation = await Swal.fire({
-      icon: 'warning',
-      title: 'Confirm restructure',
-      html: `<p class="text-sm">The active mandate for <strong>${selected.customer_name || ''}</strong> will be restructured with the new amounts and dates. The current mandate record will be marked Completed and kept as history.</p>`,
-      showCancelButton: true,
-      confirmButtonText: 'Yes, restructure',
-    });
-    if (!confirmation.isConfirmed) return;
+    if (endDate < startDate) {
+      Swal.fire({ icon: 'warning', title: 'Invalid dates', text: 'End date cannot be before the start date.' });
+      return;
+    }
+    setStep('review');
+  };
 
+  const submit = async () => {
+    const { totalAmount, installmentAmount, startDate, endDate, frequency, frequencyType, phoneNumber, debitAccount } = form;
     setSubmitting(true);
     try {
       await restructureMandate({
         mandateId: selected.id,
         phoneNumber,
         debitAccount,
-        totalAmount: Number(totalAmount),
-        installmentAmount: Number(installmentAmount),
+        totalAmount: toNumber(totalAmount),
+        installmentAmount: toNumber(installmentAmount),
         startDate: toCrdbDate(startDate),
         endDate: toCrdbDate(endDate),
         frequency: Number(frequency),
         frequencyType: frequencyType.toUpperCase(),
         billDetails: form.billDetails,
       }, authToken);
-      await Swal.fire({ icon: 'success', title: 'Mandate restructured', text: 'The mandate has been restructured.' });
+      await Swal.fire({
+        icon: 'success',
+        title: 'Restructure request submitted',
+        text: 'The new mandate is now Waiting Approval and becomes Active once the customer approves. The previous mandate has been cancelled.',
+      });
       setSelected(null);
       setForm(null);
+      setStep('form');
       load();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('Failed to restructure mandate', err);
-      Swal.fire({ icon: 'error', title: 'Restructure failed', text: formatApiErrorMessage(err, 'Failed to restructure mandate. Please try again.') });
+      const action = await Swal.fire({
+        icon: 'error',
+        title: 'Restructure failed',
+        text: formatApiErrorMessage(err, 'Failed to restructure mandate. Please try again.'),
+        showCancelButton: true,
+        confirmButtonText: 'Retry',
+        cancelButtonText: 'Back to form',
+      });
+      if (action.isConfirmed) {
+        setTimeout(() => submit(), 0);
+      } else {
+        setStep('form');
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const inputClass = 'w-full px-3 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-700';
-  const labelClass = 'block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1';
+  const inputClass = 'w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600';
+  const readOnlyClass = `${inputClass} bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 cursor-not-allowed`;
+  const labelClass = 'block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1';
+
+  const currentTile = selected && (
+    <div className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-linear-to-br from-indigo-50 via-white to-teal-50 dark:from-indigo-950 dark:via-gray-900 dark:to-teal-950 shadow-md p-6 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-full bg-indigo-600 text-white flex items-center justify-center">
+            <User className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="text-xs uppercase tracking-wide text-indigo-600 dark:text-indigo-300 font-semibold">Current mandate</div>
+            <div className="text-xl font-bold text-gray-900 dark:text-gray-100">{selected.customer_name}</div>
+            <div className="text-sm text-gray-600 dark:text-gray-400">Check number: {selected.check_number || 'N/A'}</div>
+          </div>
+        </div>
+        <span className="px-3 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800">{selected.status}</span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <Detail icon={Wallet} label="Total amount" value={formatMoney(selected.total_amount)} />
+        <Detail icon={Wallet} label="Installment" value={formatMoney(selected.installment_amount)} />
+        <Detail icon={Repeat} label="Frequency" value={`${selected.frequency} ${(selected.frequency_type || '').toUpperCase()}`} />
+        <Detail icon={CalendarDays} label="Period" value={`${toDateInput(selected.start_date)} to ${toDateInput(selected.end_date)}`} />
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -114,8 +197,8 @@ export function RestructureMandate() {
         </button>
       </div>
       <p className="text-sm text-gray-600 dark:text-gray-400 max-w-3xl">
-        Restructure an active mandate with new amounts and dates without liquidating it. The previous mandate record
-        is marked Completed and kept as history.
+        Restructure an active mandate with new amounts and dates without liquidating it. The previous mandate is
+        cancelled and kept as history; the new mandate stays Waiting Approval until the customer approves it.
       </p>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
@@ -152,67 +235,105 @@ export function RestructureMandate() {
           </div>
         </div>
 
-        <div className="lg:col-span-2">
+        <div className="lg:col-span-2 space-y-4">
           {!selected || !form ? (
             <div className="border-2 border-dashed rounded-lg p-10 text-center text-sm text-gray-500 dark:border-gray-700">
               Select an active mandate to restructure.
             </div>
-          ) : (
-            <div className="bg-white dark:bg-gray-900 rounded-lg shadow p-4 space-y-4">
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                Current: total {selected.total_amount}, installment {selected.installment_amount},{' '}
-                {toDateInput(selected.start_date)} to {toDateInput(selected.end_date)}
+          ) : step === 'review' ? (
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 space-y-5">
+              <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Review Restructure Request</h2>
+              {currentTile}
+              <p className="text-sm text-gray-700 dark:text-gray-300">
+                Please review all details carefully before submitting. The current mandate will be cancelled and the new
+                mandate will wait for customer approval.
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                <ReviewRow label="Debit account" next={form.debitAccount} />
+                <ReviewRow label="Phone number" next={form.phoneNumber} />
+                <ReviewRow label="Total amount" current={formatMoney(selected.total_amount)} next={formatMoney(toNumber(form.totalAmount))} />
+                <ReviewRow label="Installment amount" current={formatMoney(selected.installment_amount)} next={formatMoney(toNumber(form.installmentAmount))} />
+                <ReviewRow label="Start date" current={toDateInput(selected.start_date)} next={form.startDate} />
+                <ReviewRow label="End date" current={toDateInput(selected.end_date)} next={form.endDate} />
+                <ReviewRow
+                  label="Frequency"
+                  current={`${selected.frequency} ${(selected.frequency_type || '').toUpperCase()}`}
+                  next={`${form.frequency} ${form.frequencyType.toUpperCase()}`}
+                />
+                <ReviewRow label="Bill details" next={form.billDetails} />
               </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" onClick={() => setStep('form')} disabled={submitting} className="bg-gray-500 text-white py-3 px-6 rounded-lg disabled:opacity-60">
+                  Back
+                </button>
+                <button type="button" onClick={submit} disabled={submitting} className="bg-indigo-600 text-white py-3 px-6 rounded-lg flex items-center justify-center disabled:opacity-60">
+                  {submitting && (
+                    <svg className="animate-spin h-5 w-5 mr-2 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"></path>
+                    </svg>
+                  )}
+                  Submit
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl p-6 space-y-5">
+              {currentTile}
+              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">New terms</h2>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className={labelClass} htmlFor="restructure_total">New total amount</label>
-                  <input id="restructure_total" name="totalAmount" type="number" min="0" step="0.01" value={form.totalAmount} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_account">Debit account</label>
+                  <input id="restructure_account" name="debitAccount" value={form.debitAccount} className={readOnlyClass} readOnly />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="restructure_installment">New installment amount</label>
-                  <input id="restructure_installment" name="installmentAmount" type="number" min="0" step="0.01" value={form.installmentAmount} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_phone">Phone number</label>
+                  <input id="restructure_phone" name="phoneNumber" value={form.phoneNumber} className={readOnlyClass} readOnly />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="restructure_start">Start date</label>
+                  <label className={labelClass} htmlFor="restructure_total">New total amount *</label>
+                  <input id="restructure_total" name="totalAmount" value={form.totalAmount} onChange={change} autoComplete="off" className={inputClass} />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="restructure_installment">New installment amount *</label>
+                  <input id="restructure_installment" name="installmentAmount" value={form.installmentAmount} onChange={change} autoComplete="off" className={inputClass} />
+                </div>
+                <div>
+                  <label className={labelClass} htmlFor="restructure_start">Start date *</label>
                   <input id="restructure_start" name="startDate" type="date" value={form.startDate} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="restructure_end">End date</label>
+                  <label className={labelClass} htmlFor="restructure_end">End date *</label>
                   <input id="restructure_end" name="endDate" type="date" value={form.endDate} onChange={change} className={inputClass} />
                 </div>
                 <div>
-                  <label className={labelClass} htmlFor="restructure_frequency">Frequency</label>
-                  <input id="restructure_frequency" name="frequency" type="number" min="1" value={form.frequency} onChange={change} className={inputClass} />
+                  <label className={labelClass} htmlFor="restructure_frequency">Frequency *</label>
+                  <select id="restructure_frequency" name="frequency" value={form.frequency} onChange={change} className={inputClass}>
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                  </select>
                 </div>
                 <div>
                   <label className={labelClass} htmlFor="restructure_frequency_type">Frequency type</label>
                   <select id="restructure_frequency_type" name="frequencyType" value={form.frequencyType} onChange={change} className={inputClass}>
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
                     <option value="monthly">Monthly</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="daily">Daily</option>
                   </select>
-                </div>
-                <div>
-                  <label className={labelClass} htmlFor="restructure_account">Debit account</label>
-                  <input id="restructure_account" name="debitAccount" type="text" value={form.debitAccount} onChange={change} className={inputClass} />
-                </div>
-                <div>
-                  <label className={labelClass} htmlFor="restructure_phone">Phone number</label>
-                  <input id="restructure_phone" name="phoneNumber" type="text" value={form.phoneNumber} onChange={change} className={inputClass} />
                 </div>
                 <div className="md:col-span-2">
                   <label className={labelClass} htmlFor="restructure_bill">Bill details</label>
-                  <input id="restructure_bill" name="billDetails" type="text" maxLength={255} value={form.billDetails} onChange={change} className={inputClass} />
+                  <input id="restructure_bill" name="billDetails" maxLength={255} value={form.billDetails} onChange={change} autoComplete="off" className={inputClass} />
                 </div>
               </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={submit}
-                  disabled={submitting}
-                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold disabled:opacity-60"
-                >
-                  {submitting ? 'Submitting...' : 'Submit restructure'}
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" onClick={() => { setSelected(null); setForm(null); }} className="bg-gray-500 text-white py-3 px-6 rounded-lg">
+                  Cancel
+                </button>
+                <button type="button" onClick={next} className="bg-indigo-600 text-white py-3 px-6 rounded-lg">
+                  Next
                 </button>
               </div>
             </div>

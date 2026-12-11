@@ -50,6 +50,43 @@ type crdbMandatePayload struct {
 	BillDetails       string `json:"BillDetails"`
 }
 
+// crdbRestructureResult is what CRDB issues for a restructure: a new request id and reference that
+// identify the replacement mandate in later status callbacks.
+type crdbRestructureResult struct {
+	RequestID string
+	Reference sql.NullInt64
+}
+
+// parseRestructureSuccess reads ResponseBody.RequestId and ResponseBody.Reference from a successful response.
+func parseRestructureSuccess(raw []byte) crdbRestructureResult {
+	b := raw
+	if unq, err := strconv.Unquote(string(b)); err == nil {
+		b = []byte(unq)
+	}
+	b = trailingCommaRe.ReplaceAll(b, []byte("$1"))
+
+	var parsed struct {
+		ResponseBody struct {
+			RequestID string      `json:"RequestId"`
+			Reference interface{} `json:"Reference"`
+		} `json:"ResponseBody"`
+	}
+	var out crdbRestructureResult
+	if err := json.Unmarshal(b, &parsed); err != nil {
+		return out
+	}
+	out.RequestID = strings.TrimSpace(parsed.ResponseBody.RequestID)
+	switch v := parsed.ResponseBody.Reference.(type) {
+	case float64:
+		out.Reference = sql.NullInt64{Int64: int64(v), Valid: true}
+	case string:
+		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
+			out.Reference = sql.NullInt64{Int64: n, Valid: true}
+		}
+	}
+	return out
+}
+
 // parseCRDBFailure extracts the CRDB status code, a log message and a user-facing failure message.
 func parseCRDBFailure(raw []byte, httpStatus int) (code int, logMsg string, userMsg string) {
 	b := raw
@@ -103,8 +140,10 @@ func parseCRDBFailure(raw []byte, httpStatus int) (code int, logMsg string, user
 
 // postMandateToCRDB sends a mandate request to the creation endpoint under the given request id.
 // It returns the CRDB HTTP status and, on rejection, a user-facing message; err is set when CRDB
-// could not be reached or no token was available.
-func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateRequest) (int, string, error) {
+// could not be reached or no token was available. On success the result carries the new request id
+// and reference CRDB issued for the replacement mandate.
+func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateRequest) (int, string, crdbRestructureResult, error) {
+	var none crdbRestructureResult
 	cfg := loadCRDBConfig()
 
 	debitLast4 := req.DebitAccount
@@ -152,7 +191,7 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 
 	token, err := h.TokenManager.GetToken()
 	if err != nil {
-		return 0, "failed to get CRDB token", err
+		return 0, "failed to get CRDB token", none, err
 	}
 	started := time.Now()
 	status, raw, err := send(token)
@@ -160,13 +199,13 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 		fmt.Println("[CRDB AUTH ERROR] Restructure received 401 - invalidating cached token and retrying once")
 		h.TokenManager.Invalidate()
 		if token, err = h.TokenManager.GetToken(); err != nil {
-			return 0, "failed to refresh CRDB token", err
+			return 0, "failed to refresh CRDB token", none, err
 		}
 		status, raw, err = send(token)
 	}
 	fmt.Printf("[CRDB RESTRUCTURE] RequestId=%s status=%d duration=%v err=%v\n", requestID, status, time.Since(started), err)
 	if err != nil {
-		return 0, "CRDB unreachable", err
+		return 0, "CRDB unreachable", none, err
 	}
 
 	curl := fmt.Sprintf(
@@ -190,13 +229,14 @@ func (h *MandatesHandler) postMandateToCRDB(requestID string, req CreateMandateR
 	h.logOutboundRequest(requestID, cfg.SimbankingEP, checksum, status, code, logMsg, body, raw, errorMsg, curl)
 
 	if status != http.StatusOK {
-		return status, userMsg, nil
+		return status, userMsg, none, nil
 	}
-	return status, "", nil
+	return status, "", parseRestructureSuccess(raw), nil
 }
 
 // RestructureMandate reschedules an Active mandate: CRDB is called with the original request id, then the
-// old row is closed ('Completed') and a new Active row with the same request_id replaces it.
+// old row is closed ('Cancelled') and a new 'Waiting Approval' row under the new request_id CRDB issued replaces it.
+// Like a new direct debit request, the new row becomes Active only when the customer's approval callback arrives.
 func (h *MandatesHandler) RestructureMandate(w http.ResponseWriter, r *http.Request) {
 	var req RestructureMandateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -267,7 +307,7 @@ func (h *MandatesHandler) RestructureMandate(w http.ResponseWriter, r *http.Requ
 	}
 	defer restructureInFlight.Delete(requestID)
 
-	crdbStatus, msg, err := h.postMandateToCRDB(requestID, create)
+	crdbStatus, msg, result, err := h.postMandateToCRDB(requestID, create)
 	if err != nil {
 		http.Error(w, msg, http.StatusBadGateway)
 		return
@@ -277,19 +317,30 @@ func (h *MandatesHandler) RestructureMandate(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	newID, err := h.applyRestructure(req.MandateID, requestID, create, userID, crdbRef)
-	if err != nil {
-		// CRDB already accepted the new schedule; local state must be reconciled by hand.
-		fmt.Printf("[RESTRUCTURE CRITICAL] CRDB accepted restructure but local update failed: mandate_id=%d request_id=%s err=%v payload=%+v\n",
-			req.MandateID, requestID, err, create)
-		http.Error(w, "CRDB accepted the restructure but the local update failed; contact an administrator to reconcile request "+requestID, http.StatusInternalServerError)
+	// The replacement must be tracked under its own id, otherwise callbacks and status lookups cannot tell it from the old mandate.
+	if result.RequestID == "" || result.RequestID == requestID {
+		fmt.Printf("[RESTRUCTURE CRITICAL] CRDB accepted restructure but returned no new request id: mandate_id=%d old_request_id=%s new_request_id=%q payload=%+v\n",
+			req.MandateID, requestID, result.RequestID, create)
+		http.Error(w, "CRDB accepted the restructure but did not return a new request id; contact an administrator to reconcile request "+requestID, http.StatusBadGateway)
 		return
 	}
-	fmt.Printf("[RESTRUCTURE] success request_id=%s old_mandate_id=%d new_mandate_id=%d\n", requestID, req.MandateID, newID)
+
+	newID, err := h.applyRestructure(req.MandateID, result.RequestID, create, userID, result.Reference)
+	if err != nil {
+		// CRDB already accepted the new schedule; local state must be reconciled by hand.
+		fmt.Printf("[RESTRUCTURE CRITICAL] CRDB accepted restructure but local update failed: mandate_id=%d old_request_id=%s new_request_id=%s err=%v payload=%+v\n",
+			req.MandateID, requestID, result.RequestID, err, create)
+		http.Error(w, "CRDB accepted the restructure but the local update failed; contact an administrator to reconcile request "+result.RequestID, http.StatusInternalServerError)
+		return
+	}
+	fmt.Printf("[RESTRUCTURE] success old_request_id=%s new_request_id=%s old_mandate_id=%d new_mandate_id=%d\n", requestID, result.RequestID, req.MandateID, newID)
 
 	if h.AuditLogger != nil {
 		old := map[string]any{
 			"mandate_id":         req.MandateID,
+			"request_id":         requestID,
+			"crdb_reference":     crdbRef.Int64,
+			"new_request_id":     result.RequestID,
 			"total_amount":       oldTotal,
 			"installment_amount": oldInstallment,
 			"start_date":         oldStart.String,
@@ -305,21 +356,23 @@ func (h *MandatesHandler) RestructureMandate(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"status":              "SUCCESS",
-		"request_id":          requestID,
+		"request_id":          result.RequestID,
+		"previous_request_id": requestID,
 		"mandate_id":          newID,
 		"previous_mandate_id": req.MandateID,
 	})
 }
 
-// applyRestructure closes the old row and inserts the replacement in one transaction.
-func (h *MandatesHandler) applyRestructure(oldID int, requestID string, req CreateMandateRequest, userID int, crdbRef sql.NullInt64) (int64, error) {
+// applyRestructure cancels the old row and inserts the replacement, awaiting customer approval, in one transaction.
+// newRequestID and crdbRef are the identifiers CRDB issued for the replacement.
+func (h *MandatesHandler) applyRestructure(oldID int, newRequestID string, req CreateMandateRequest, userID int, crdbRef sql.NullInt64) (int64, error) {
 	tx, err := h.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.Exec(`UPDATE mandates SET status = 'Completed' WHERE id = ? AND status = 'Active'`, oldID)
+	res, err := tx.Exec(`UPDATE mandates SET status = 'Cancelled' WHERE id = ? AND status = 'Active'`, oldID)
 	if err != nil {
 		return 0, err
 	}
@@ -333,7 +386,7 @@ func (h *MandatesHandler) applyRestructure(oldID int, requestID string, req Crea
 			start_date, end_date, frequency, frequency_type,
 			bill_details, status, created_by, created_at, request_id,
 			crdb_reference, restructured_from_id
-		) VALUES (?,?,?,?,?,?,?,?,'Active',?,NOW(),?,?,?)`,
+		) VALUES (?,?,?,?,?,?,?,?,'Waiting Approval',?,NOW(),?,?,?)`,
 		req.CustomerID,
 		req.TotalAmount,
 		req.InstallmentAmount,
@@ -343,7 +396,7 @@ func (h *MandatesHandler) applyRestructure(oldID int, requestID string, req Crea
 		strings.ToLower(req.FrequencyType),
 		req.BillDetails,
 		userID,
-		requestID,
+		newRequestID,
 		crdbRef,
 		oldID,
 	)

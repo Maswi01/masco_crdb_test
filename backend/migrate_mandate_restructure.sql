@@ -2,27 +2,16 @@
 -- earlier "top-up" migration). A restructure supersedes the Active mandate: the old row becomes 'Cancelled' and
 -- a new 'Waiting Approval' row under the new request_id CRDB issued is inserted and becomes Active once the customer
 -- approves (restructured_from_id links the chain).
--- request_id is therefore no longer globally unique; uniqueness is enforced for Active rows only.
+-- request_id stays globally unique: the replacement always carries the new id CRDB issued.
 -- Safe to re-run. Take a backup first. Audit log history is left untouched.
 
--- 1. Drop the single-column UNIQUE index on request_id (name differs per install).
-SET @idx := (
-  SELECT INDEX_NAME FROM information_schema.STATISTICS
-  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mandates'
-    AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
-  GROUP BY INDEX_NAME
-  HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME = 'request_id') = 1
-  LIMIT 1
-);
-SET @sql := IF(@idx IS NULL, 'DO 0', CONCAT('ALTER TABLE mandates DROP INDEX `', @idx, '`'));
-PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
-
--- 2. Plain index to keep request_id lookups fast.
+-- 1. Strict uniqueness: every mandate row has its own request_id (CRDB issues a new one for a restructure).
 SET @sql := IF(
   EXISTS (SELECT 1 FROM information_schema.STATISTICS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mandates' AND INDEX_NAME = 'idx_mandates_request_id'),
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mandates' AND NON_UNIQUE = 0 AND COLUMN_NAME = 'request_id'
+          GROUP BY INDEX_NAME HAVING COUNT(*) = 1),
   'DO 0',
-  'ALTER TABLE mandates ADD INDEX idx_mandates_request_id (request_id)'
+  'ALTER TABLE mandates ADD UNIQUE KEY uq_mandates_request_id (request_id)'
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
@@ -40,12 +29,12 @@ SET @sql := IF(
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
--- 4. At most one Active mandate per request_id (NULLs are exempt from UNIQUE).
+-- 4. Remove the Active-only uniqueness column from the earlier version of this migration, if present.
 SET @sql := IF(
   EXISTS (SELECT 1 FROM information_schema.COLUMNS
           WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'mandates' AND COLUMN_NAME = 'active_request_id'),
-  'DO 0',
-  'ALTER TABLE mandates ADD COLUMN active_request_id VARCHAR(64) GENERATED ALWAYS AS (IF(status = ''Active'', request_id, NULL)) STORED, ADD UNIQUE KEY uq_mandates_active_request_id (active_request_id)'
+  'ALTER TABLE mandates DROP COLUMN active_request_id',
+  'DO 0'
 );
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 

@@ -63,9 +63,9 @@ export function RestructureMandate() {
   const [step, setStep] = useState('form'); // 'form' | 'review'
   const [submitting, setSubmitting] = useState(false);
 
-  const load = async () => {
+  const load = async (options) => {
     try {
-      const data = await fetchMandates(authToken);
+      const data = await fetchMandates(authToken, options);
       setMandates(data || []);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -118,7 +118,7 @@ export function RestructureMandate() {
     const { totalAmount, installmentAmount, startDate, endDate, frequency, frequencyType, phoneNumber, debitAccount } = form;
     setSubmitting(true);
     try {
-      await restructureMandate({
+      const result = await restructureMandate({
         mandateId: selected.id,
         phoneNumber,
         debitAccount,
@@ -132,13 +132,13 @@ export function RestructureMandate() {
       }, authToken);
       await Swal.fire({
         icon: 'success',
-        title: 'Restructure request submitted',
-        text: 'The new mandate is now Waiting Approval and becomes Active once the customer approves. The previous mandate has been cancelled.',
+        title: 'Mandate successfully created',
+        text: result?.message || 'Direct Debit mandate created successfully.',
       });
       setSelected(null);
       setForm(null);
       setStep('form');
-      load();
+      load({ autoLogout: false });
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('Failed to restructure mandate', err);

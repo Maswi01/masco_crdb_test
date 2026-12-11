@@ -98,10 +98,10 @@ export function formatApiErrorMessage(error, fallbackMessage = 'Request failed. 
   return fallbackMessage;
 }
 
-async function handleResponse(response) {
+async function handleResponse(response, { autoLogout = true } = {}) {
   if (!response.ok) {
     // Auto-logout on 401 so UI returns to login screen
-    if (response.status === 401) {
+    if (response.status === 401 && autoLogout) {
       localStorage.removeItem('authToken');
       localStorage.removeItem('authUser');
       localStorage.removeItem('currentPage');
@@ -204,11 +204,11 @@ export async function createBranch(payload, authToken) {
   return handleResponse(res);
 }
 
-export async function fetchMandates(authToken) {
+export async function fetchMandates(authToken, options) {
   const res = await fetch(`${API_BASE_URL}/api/mandates`, {
     headers: getAuthHeaders(authToken),
   });
-  return handleResponse(res);
+  return handleResponse(res, options);
 }
 
 export async function fetchPayments(authToken) {
